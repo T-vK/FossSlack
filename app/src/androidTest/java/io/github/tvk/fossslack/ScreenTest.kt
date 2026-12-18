@@ -188,6 +188,10 @@ class ScreenTest {
         ui.setContent { CompositionLocalProvider(LocalPictures provides images) { FossSlackScreen(screen, actions) } }
         ui.onNodeWithTag("room-D1").assertTextContains("SH")
         ui.runOnIdle { assertEquals(setOf("me" to 128, "sam" to 128), requested) }
+        val emoji = ui.onNodeWithContentDescription(":headphones:", useUnmergedTree = true)
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val status = ui.onNodeWithText("Heads down", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertTrue(emoji.right <= status.left && emoji.center.y in status.top..status.bottom)
         ui.onNodeWithTag("profile").assertTextContains("Heads down")
             .assertContentDescriptionContains("Active").assertContentDescriptionContains(":headphones:")
             .performClick()

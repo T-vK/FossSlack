@@ -10,14 +10,16 @@ A small, unofficial Android client for one Slack workspace. Read your channels, 
 <img src="metadata/en-US/images/phoneScreenshots/1.png" width="23%" alt="Home with recent conversations, unread counts and the search bar">
 <img src="metadata/en-US/images/phoneScreenshots/2.png" width="23%" alt="Favorites filtered to starred conversations">
 <img src="metadata/en-US/images/phoneScreenshots/3.png" width="23%" alt="Profile menu with status and availability controls">
-<img src="metadata/en-US/images/phoneScreenshots/4.png" width="23%" alt="Real-time alerts and battery settings">
+<img src="metadata/en-US/images/phoneScreenshots/4.png" width="23%" alt="Theme, real-time alerts and battery settings">
 </p>
 
 <details>
-<summary>Thread replies and scheduled statuses in dark mode</summary>
+<summary>See Home, theme settings, threads and scheduled statuses in dark mode</summary>
 <p>
-<img src="metadata/en-US/images/phoneScreenshots/5.png" width="32%" alt="Message thread with an image, emoji and replies">
-<img src="metadata/en-US/images/phoneScreenshots/6.png" width="32%" alt="Status editor with presets and scheduling">
+<img src="metadata/en-US/images/phoneScreenshots/7.png" width="23%" alt="Home in dark mode">
+<img src="metadata/en-US/images/phoneScreenshots/8.png" width="23%" alt="Theme selector with Dark selected">
+<img src="metadata/en-US/images/phoneScreenshots/5.png" width="22.4%" alt="Message thread with an image, emoji and replies">
+<img src="metadata/en-US/images/phoneScreenshots/6.png" width="22.4%" alt="Status editor with presets and scheduling">
 </p>
 </details>
 
@@ -38,6 +40,7 @@ FossSlack uses Slack’s **web sign-in** inside the app. It has no privileged ac
 
 ## Messages and alerts
 
+- **Theme** follows Android by default. Choose **Bright**, **Dark** or **System** under **⋮ → Account and alerts**. This preference stays on the device. Slack’s web sign-in uses a light background.
 - **Home** shows chats and channels together, newest first. Search filters by name. Pull down to check for messages immediately. Slack sometimes omits the latest message or exact unread count. Previews load progressively, and a badge such as **3+** means at least three unread messages.
 - Tap **Unread** for chats with new messages. Touch and hold a chat to add or remove a local **Favorite**. Tap the pencil to start a direct message.
 - Open a conversation to see recent messages and mark the latest loaded message as read. Tap the reply arrow or reply count to open a thread. Replies stay in the thread. Returning to the conversation restores your draft.

@@ -71,10 +71,21 @@ internal fun Workspace(
                             account.team, fontWeight = FontWeight.Bold,
                             style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
-                        Text(
-                            statusLabel(state), color = colors.primary,
-                            style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            val emoji = state.status?.emoji.orEmpty()
+                            if (emoji.isNotBlank()) {
+                                StatusEmoji(emoji, compact = true)
+                            } else if (state.scheduled != null) {
+                                Icon(Icons.Rounded.Schedule, "Status scheduled", Modifier.size(15.dp), tint = colors.primary)
+                            }
+                            Text(
+                                statusLabel(state), color = colors.primary,
+                                style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
@@ -134,7 +145,6 @@ private fun statusLabel(state: Screen): String {
 private fun ProfileAvatar(account: Account, state: Screen) {
     val colors = MaterialTheme.colorScheme
     val active = state.inbox?.active == true
-    val emoji = state.status?.emoji.orEmpty()
     Box(Modifier.size(50.dp)) {
         Avatar(account.user, Modifier.size(44.dp).align(Alignment.Center), state.inbox?.avatarUrl)
         Box(
@@ -143,15 +153,6 @@ private fun ProfileAvatar(account: Account, state: Screen) {
                 .semantics { contentDescription = if (active) "Active" else "Away" },
         ) {
             if (!active) Spacer(Modifier.fillMaxSize().padding(3.dp).background(colors.surface, CircleShape))
-        }
-        if (emoji.isNotBlank() || state.scheduled != null) {
-            Box(
-                Modifier.align(Alignment.TopEnd).background(colors.surface, CircleShape).size(24.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (emoji.isNotBlank()) StatusEmoji(emoji)
-                else Icon(Icons.Rounded.Schedule, "Status scheduled", Modifier.size(17.dp), tint = colors.primary)
-            }
         }
     }
 }
@@ -320,7 +321,9 @@ internal fun Setting(label: String, description: String, checked: Boolean, tag: 
 }
 
 @Composable
-internal fun Preferences(account: Account, state: Screen, actions: Actions, back: () -> Unit) {
+internal fun Preferences(
+    account: Account, state: Screen, actions: Actions, appearance: ThemePreference, back: () -> Unit,
+) {
     var confirm by remember { mutableStateOf(false) }
     Column {
         Bar("Account and alerts", back)
@@ -335,6 +338,7 @@ internal fun Preferences(account: Account, state: Screen, actions: Actions, back
                     Text(account.team, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+            ThemePicker(appearance)
             Surface(shape = RoundedCornerShape(20.dp)) {
                 Column {
                     state.inbox?.let { inbox ->

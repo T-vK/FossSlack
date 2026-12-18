@@ -5,7 +5,9 @@ import android.app.Application
 import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -13,7 +15,9 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.*
 
@@ -79,28 +83,37 @@ class MainActivity : ComponentActivity(), Actions {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
         requestLive = savedInstanceState?.getBoolean("requestLive") == true
         signingIn = savedInstanceState?.getBoolean("signIn") == true
+        val appearance = ThemePreference(this)
+        val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        applyWindowTheme(!signingIn && appearance.mode.isDark(systemDark))
         if (savedInstanceState == null) handleNotification(intent)
         setContent {
             val state by controller.state.collectAsStateWithLifecycle()
+            val dark = appearance.mode.isDark(isSystemInDarkTheme())
+            // Slack's workspace form and web sign-in always have a light surface.
+            DisposableEffect(signingIn, dark) {
+                applyWindowTheme(!signingIn && dark)
+                onDispose {}
+            }
             if (signingIn) {
-                DisposableEffect(Unit) {
-                    // The workspace form and Slack's web sign-in share a light surface
-                    // even when the rest of the app follows the system's dark theme.
-                    val light = SystemBarStyle.light(Color.TRANSPARENT, Color.BLACK)
-                    enableEdgeToEdge(statusBarStyle = light, navigationBarStyle = light)
-                    onDispose { enableEdgeToEdge() }
-                }
                 SignIn(onCancel = { signingIn = false; controller.logout() }, onSuccess = {
                     signingIn = false
                     app.connect(it)
                 })
             } else {
-                ProvideMedia(app.media) { FossSlackScreen(state, this) }
+                ProvideMedia(app.media) { FossSlackScreen(state, this, appearance) }
             }
         }
+    }
+
+    private fun applyWindowTheme(dark: Boolean) {
+        window.setBackgroundDrawable(ColorDrawable(appColors(dark).background.toArgb()))
+        val style = if (dark) SystemBarStyle.dark(Color.TRANSPARENT)
+        else SystemBarStyle.light(Color.TRANSPARENT, Color.BLACK)
+        enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

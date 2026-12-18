@@ -54,11 +54,15 @@ private val Night = darkColorScheme(
     outlineVariant = Color(0xff324244),
 )
 
+internal fun appColors(dark: Boolean) = if (dark) Night else Day
+
 @Composable
-fun FossSlackScreen(state: Screen, actions: Actions) {
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) Night else Day) {
+internal fun FossSlackScreen(
+    state: Screen, actions: Actions, appearance: ThemePreference = rememberThemePreference(),
+) {
+    MaterialTheme(colorScheme = appColors(appearance.mode.isDark(isSystemInDarkTheme()))) {
         key(state.account?.teamId, state.account?.userId) {
-            AccountScreen(state, actions)
+            AccountScreen(state, actions, appearance)
         }
     }
 }
@@ -66,7 +70,7 @@ fun FossSlackScreen(state: Screen, actions: Actions) {
 private enum class Page { WORKSPACE, ACCOUNT, NEW_DM, STATUS }
 
 @Composable
-private fun AccountScreen(state: Screen, actions: Actions) {
+private fun AccountScreen(state: Screen, actions: Actions, appearance: ThemePreference) {
     var page by rememberSaveable { mutableStateOf(Page.WORKSPACE) }
     val room = state.room
     val account = state.account
@@ -101,7 +105,7 @@ private fun AccountScreen(state: Screen, actions: Actions) {
                     account == null && state.checkingLogin -> Loading()
                     account == null -> Welcome(actions::login)
                     room != null -> key(room.id) { Conversation(room, state, actions) }
-                    page == Page.ACCOUNT -> Preferences(account, state, actions) { page = Page.WORKSPACE }
+                    page == Page.ACCOUNT -> Preferences(account, state, actions, appearance) { page = Page.WORKSPACE }
                     page == Page.STATUS -> StatusEditor(state, actions) { page = Page.WORKSPACE }
                     page == Page.NEW_DM -> ContactPicker(
                         account, state.inbox?.contacts.orEmpty(),

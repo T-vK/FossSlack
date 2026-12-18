@@ -18,6 +18,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
@@ -267,6 +268,9 @@ private fun DurationRow(amount: String, unit: Interval, change: (String) -> Unit
 @Composable
 private fun DateTimeRow(tag: String, epoch: Long, change: (Long) -> Unit) {
     val context = LocalContext.current
+    val dialogTheme = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
+        android.R.style.Theme_Material_Dialog_Alert
+    } else 0
     val value = Date(epoch * 1000)
     val local = Instant.ofEpochSecond(epoch).atZone(ZoneId.systemDefault())
     var picker by rememberSaveable { mutableStateOf<String?>(null) }
@@ -282,14 +286,14 @@ private fun DateTimeRow(tag: String, epoch: Long, change: (Long) -> Unit) {
             Text(DateFormat.getTimeFormat(context).format(value))
         }
     }
-    if (picker != null) DisposableEffect(picker) {
+    if (picker != null) DisposableEffect(picker, dialogTheme) {
         val dialog = if (picker == "date") DatePickerDialog(
-            context, { _, year, month, day ->
+            context, dialogTheme, { _, year, month, day ->
                 change(local.with(LocalDate.of(year, month + 1, day)).toEpochSecond())
             }, local.year, local.monthValue - 1, local.dayOfMonth,
         ).apply { datePicker.minDate = System.currentTimeMillis() }
         else TimePickerDialog(
-            context, { _, hour, minute ->
+            context, dialogTheme, { _, hour, minute ->
                 change(local.withHour(hour).withMinute(minute).withSecond(0).toEpochSecond())
             }, local.hour, local.minute, DateFormat.is24HourFormat(context),
         )
@@ -300,15 +304,15 @@ private fun DateTimeRow(tag: String, epoch: Long, change: (Long) -> Unit) {
 }
 
 @Composable
-internal fun StatusEmoji(code: String) {
+internal fun StatusEmoji(code: String, compact: Boolean = false) {
     val name = code.trim(':')
     val glyph = standardEmoji(name)
     Box(
-        Modifier.size(24.dp).semantics { contentDescription = ":$name:" },
+        Modifier.size(if (compact) 16.dp else 24.dp).semantics { contentDescription = ":$name:" },
         contentAlignment = Alignment.Center,
     ) {
         when {
-            glyph != null -> Text(glyph, fontSize = 19.sp, maxLines = 1)
+            glyph != null -> Text(glyph, fontSize = if (compact) 12.sp else 19.sp, maxLines = 1)
             name in LocalCustomEmoji.current -> CustomEmoji(name)
             else -> Icon(Icons.Rounded.EmojiEmotions, null)
         }

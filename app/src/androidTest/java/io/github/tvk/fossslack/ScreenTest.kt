@@ -3,6 +3,7 @@ package io.github.tvk.fossslack
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -14,6 +15,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.time.Instant
 
 @RunWith(AndroidJUnit4::class)
 class ScreenTest {
@@ -28,8 +30,12 @@ class ScreenTest {
     )
     private var screen by mutableStateOf(workspace)
     private var refreshes = 0
+    private var statusLoads = 0
+    private var delayStatusSave = false
     private val recipients = mutableListOf<Contact>()
     private var sent = mutableListOf<String>()
+    private var roomScreen: Screen? = null
+    private var replies: List<Message> = emptyList()
     private val actions = object : Actions {
         override fun login() { screen = workspace }
         override fun logout() { screen = Screen(checkingLogin = false) }
@@ -38,8 +44,24 @@ class ScreenTest {
             recipients.add(contact)
             open(Room("D2", contact.name, direct = true))
         }
-        override fun back() { screen = screen.copy(room = null) }
+        override fun openThread(message: Message) {
+            roomScreen = screen
+            screen = screen.copy(thread = message, messages = replies, draft = "")
+        }
+        override fun back() {
+            screen = roomScreen ?: screen.copy(room = null)
+            roomScreen = null
+        }
         override fun refresh() { refreshes++ }
+        override fun loadStatus() { statusLoads++ }
+        override fun saveStatus(status: ProfileStatus, startsAt: Long) {
+            screen = when {
+                delayStatusSave -> screen.copy(savingStatus = true, error = null)
+                startsAt == 0L -> screen.copy(status = status, error = null)
+                else -> screen.copy(scheduled = ScheduledStatus(status, startsAt), error = null)
+            }
+        }
+        override fun cancelScheduledStatus() { screen = screen.copy(scheduled = null) }
         override fun draft(text: String) { screen = screen.copy(draft = text) }
         override fun send() {
             sent.add(screen.draft)
@@ -96,6 +118,54 @@ class ScreenTest {
         ui.runOnIdle { assertEquals(listOf(person, Contact("U2", "Avery")), recipients) }
     }
 
+    @Test fun opensReplyCountAndReturnsToOriginalRoomPosition() {
+        val parent = Message("1700000000.1", "Sam", "Can we review this?", false, replyCount = 2)
+        val history = listOf(parent) + List(32) {
+            Message("${1700000100 + it}.1", "Sam", "Later message $it", false)
+        }
+        replies = listOf(
+            Message("1700000001.1", "Avery", "How about tomorrow?", true, threadTs = parent.id),
+            Message("1700000002.1", "Sam", "That works.", false, threadTs = parent.id),
+        )
+        show(workspace.copy(room = channel, messages = history, draft = "Room draft"))
+        ui.onNodeWithTag("timeline").performScrollToIndex(history.lastIndex)
+        ui.onNodeWithText("2 replies").assertIsDisplayed().performClick()
+        ui.onNodeWithText("Thread").assertIsDisplayed()
+        ui.onNodeWithText("# projects").assertIsDisplayed()
+        ui.onNodeWithTag("thread-timeline").assertIsDisplayed()
+        val bounds = (listOf(parent) + replies).map {
+            ui.onNodeWithText(it.text).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        }
+        assertTrue(bounds.zipWithNext().all { (first, next) -> first.bottom <= next.top })
+        ui.onNodeWithTag("thread-${parent.id}").assertDoesNotExist()
+        ui.onNodeWithTag("thread-${replies.last().id}").assertDoesNotExist()
+        ui.onNodeWithTag("back").performClick()
+        ui.onNodeWithText(parent.text).assertIsDisplayed()
+        ui.onNodeWithTag("draft").assertTextEquals("Room draft")
+    }
+
+    @Test fun startsANewThreadWithASeparateReplyComposer() {
+        val parent = Message("1700000000.1", "Sam", "Anyone around?", false)
+        show(workspace.copy(room = dm, messages = listOf(parent), draft = "Unsent message"))
+        ui.onNodeWithContentDescription("Reply in thread").performClick()
+        ui.onNodeWithText(parent.text).assertIsDisplayed()
+        ui.onNodeWithText("No replies yet").assertIsDisplayed()
+        ui.onNodeWithTag("send").assertIsNotEnabled()
+        ui.onNodeWithContentDescription("Thread reply").performTextInput("I'm here")
+        ui.onNodeWithContentDescription("Send reply").performClick()
+        ui.runOnIdle {
+            assertEquals(parent, screen.thread)
+            assertEquals(listOf("I'm here"), sent)
+        }
+    }
+
+    @Test fun broadcastMessageOpensItsExistingThread() {
+        val broadcast = Message("1700000001.1", "Sam", "Shared update", false, threadTs = "1700000000.1")
+        show(workspace.copy(room = channel, messages = listOf(broadcast)))
+        ui.onNodeWithText("View thread").performClick()
+        ui.runOnIdle { assertEquals(broadcast.threadTs, screen.thread?.threadTs) }
+    }
+
     @Test fun composerBlocksBlankAndDuplicateSendsAndKeepsFailedDraft() {
         show(workspace.copy(room = channel))
         ui.onNodeWithTag("send").assertIsNotEnabled()
@@ -149,5 +219,109 @@ class ScreenTest {
         ui.onNodeWithTag("confirm-logout").performClick()
         ui.runOnIdle { assertEquals(null, screen.account) }
         ui.onNodeWithTag("login").assertIsDisplayed()
+    }
+
+    @Test fun statusPresetSupportsCustomDurationAndClearing() {
+        show()
+        ui.onNodeWithTag("edit-status").performClick()
+        ui.onNodeWithTag("save-status").assertIsNotEnabled()
+        ui.onNodeWithTag("preset-headphones").performScrollTo().performClick()
+        ui.onNodeWithTag("duration-unit").performScrollTo().performClick()
+        ui.onNodeWithText("Minutes").performClick()
+        ui.onNodeWithTag("duration").performScrollTo().performTextReplacement("45")
+        val before = Instant.now().epochSecond
+        ui.onNodeWithTag("save-status").performClick()
+        ui.onNodeWithTag("edit-status").assertTextContains("Focusing").performClick()
+        ui.runOnIdle {
+            val status = requireNotNull(screen.status)
+            assertEquals(":headphones:", status.emoji)
+            assertTrue(status.expiresAt - 45 * 60 in before..Instant.now().epochSecond)
+        }
+        ui.onNodeWithTag("clear-status").performScrollTo().performClick()
+        ui.onNodeWithText("Set a status").assertIsDisplayed()
+        ui.runOnIdle {
+            assertEquals(1, statusLoads)
+            assertEquals(ProfileStatus(), screen.status)
+        }
+    }
+
+    @Test fun scheduleAndCancelLeaveTheCurrentStatusAlone() {
+        val current = ProfileStatus("Available", ":coffee:")
+        show(workspace.copy(status = current))
+        ui.onNodeWithTag("edit-status").performClick()
+        ui.onNodeWithTag("preset-calendar").performScrollTo().performClick()
+        ui.onNodeWithTag("start-later").performScrollTo().performClick()
+        ui.onNodeWithTag("start-date").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithTag("start-time").assertIsDisplayed()
+        ui.onNodeWithTag("save-status").performClick()
+        ui.onNodeWithTag("edit-status").assertTextContains("Available").performClick()
+        ui.runOnIdle {
+            val scheduled = requireNotNull(screen.scheduled)
+            assertTrue(scheduled.startsAt > Instant.now().epochSecond)
+            assertEquals(ProfileStatus("In a meeting", ":calendar:", scheduled.startsAt + 3600), scheduled.status)
+        }
+        ui.onNodeWithTag("cancel-scheduled").performScrollTo().performClick()
+        ui.onNodeWithTag("cancel-scheduled").assertDoesNotExist()
+        ui.runOnIdle {
+            assertEquals(current, screen.status)
+            assertEquals(null, screen.scheduled)
+        }
+    }
+
+    @Test fun editorRejectsExpirationBeforeStartAndZeroDuration() {
+        val current = ProfileStatus("Here", expiresAt = Instant.now().epochSecond + 900)
+        show(workspace.copy(status = current))
+        ui.onNodeWithTag("edit-status").performClick()
+        ui.onNodeWithTag("start-later").performScrollTo().performClick()
+        ui.onNodeWithTag("save-status").assertIsNotEnabled()
+        ui.onNodeWithTag("clear-after").performScrollTo().performClick()
+        ui.onNodeWithTag("duration").performScrollTo().performTextReplacement("0")
+        ui.onNodeWithTag("save-status").assertIsNotEnabled()
+        ui.onNodeWithTag("clear-at").performScrollTo().performClick()
+        ui.onNodeWithTag("end-date").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithTag("end-time").assertIsDisplayed()
+        ui.onNodeWithTag("save-status").assertIsEnabled().performClick()
+        ui.runOnIdle {
+            val scheduled = requireNotNull(screen.scheduled)
+            assertTrue(scheduled.status.expiresAt > scheduled.startsAt)
+        }
+    }
+
+    @Test fun editorSupportsWorkspaceShortcodesAndCountsUnicodeCodePoints() {
+        ui.setContent {
+            CompositionLocalProvider(
+                LocalCustomEmoji provides setOf("ship_it"),
+                LocalEmojiData provides mapOf("ship_it" to EmojiValue.Glyph("🚢")),
+            ) { FossSlackScreen(screen, actions) }
+        }
+        ui.onNodeWithTag("edit-status").performClick()
+        ui.onNodeWithTag("status-emoji").performClick()
+        ui.onNodeWithTag("emoji-search").performTextReplacement(":ship_it:")
+        ui.onNodeWithTag("use-emoji").performClick()
+        val text = "🚀".repeat(100)
+        ui.onNodeWithTag("status-text").performTextReplacement(text + "!")
+        ui.onNodeWithTag("save-status").assertIsNotEnabled()
+        ui.onNodeWithTag("status-text").performTextReplacement(text)
+        ui.onNodeWithTag("save-status").assertIsEnabled().performClick()
+        ui.runOnIdle { assertEquals(ProfileStatus(text, ":ship_it:"), screen.status) }
+        ui.onNodeWithTag("edit-status").performClick()
+        ui.onNodeWithTag("status-emoji").performClick()
+        ui.onNodeWithTag("emoji-coffee").performClick()
+        ui.onNodeWithTag("save-status").performClick()
+        ui.runOnIdle { assertEquals(":coffee:", screen.status?.emoji) }
+    }
+
+    @Test fun lateProfileAndSaveFailureKeepStatusDraft() {
+        delayStatusSave = true
+        show()
+        ui.onNodeWithTag("edit-status").performClick()
+        ui.onNodeWithTag("status-text").performTextReplacement("Writing")
+        ui.runOnIdle { screen = screen.copy(status = ProfileStatus("Original")) }
+        ui.onNodeWithTag("status-text").assertTextContains("Writing")
+        ui.onNodeWithTag("save-status").performClick().assertIsNotEnabled()
+        ui.runOnIdle { screen = screen.copy(error = "Status failed", savingStatus = false) }
+        ui.onNodeWithText("Status failed").assertIsDisplayed()
+        ui.onNodeWithTag("status-text").assertTextContains("Writing")
+        ui.onNodeWithTag("save-status").assertIsEnabled()
     }
 }

@@ -23,22 +23,24 @@ FossSlack requires Android 8 or later and a current Android System WebView. Slac
 ## Sign in
 
 1. Tap **Sign in with Slack**. Enter your workspace address, or leave it blank to find workspaces by email.
-2. Complete sign-in on Slack’s own website. Workspace sign-in can offer **sign in with a password instead**. Slack may also ask for an email code or a human check such as reCAPTCHA. If Slack tries to launch its desktop app, tap **use Slack in your browser**.
+2. Complete sign-in on Slack’s own website. Workspace sign-in can offer **sign in with a password instead**. Slack may also ask for an email code or a human check such as reCAPTCHA. FossSlack automatically rejects optional cookies on recognized Slack banners and follows Slack’s browser handoff inside the app. If the handoff page changes, you can still select **use Slack in your browser**.
 3. When Slack opens the workspace, FossSlack switches to its native inbox. No bot, manually copied token, developer console or separate server is needed.
 
-This preview uses Slack’s **web sign-in** inside the app. It has no privileged access to the official Android app. Workspaces that require an external identity provider, an approved mobile client or device management may block this flow. Only use FossSlack with workspaces where you have permission. Slack’s [API terms](https://slack.com/terms/api) apply to API use. Slack can change its web session format and unread summary endpoint at any time.
+This preview uses Slack’s **web sign-in** inside the app. It has no privileged access to the official Android app. Workspaces that require an external identity provider, an approved mobile client or device management may block this flow. Only use FossSlack with workspaces where you have permission. Slack’s [API terms](https://slack.com/terms/api) apply to API use. Slack can change its web session format, live connection and unread summary endpoint at any time.
 
 ## Messages and alerts
 
 - Search by conversation name, filter unread conversations or tap **New message** to find someone in the workspace.
-- Open a conversation to see recent messages. Opening a conversation marks its latest loaded message as read. The composer sends plain text. This preview focuses on top-level messages and does not include thread views, huddles or file uploads.
-- Tap the workspace name or settings icon. **Set yourself away** sets manual away. Turn it off to restore [automatic presence](https://docs.slack.dev/apis/web-api/user-presence-and-status/). Slack decides when to show you as active.
+- Open a conversation to see recent messages and mark the latest loaded message as read. Tap the reply arrow or reply count to open a thread. Replies stay in the thread. Returning to the conversation restores your draft.
+- Messages support common Slack formatting, links, mentions, emoji and Slack-hosted images. Tap a thumbnail to enlarge it and pinch to zoom. Animated files show a still frame. External image hosts are not loaded automatically. The composer sends text. Huddles and uploads are not supported.
+- Tap your status below the workspace name to choose text and an emoji, use a preset, or clear a status. **Later** schedules one upcoming status on this device. Android may delay the start when asleep or offline. Slack handles automatic expiration once the status has been published. A delayed status whose end time has passed is skipped.
+- Tap the workspace name or settings icon. **Set yourself away** sets manual away. Turn it off to restore [automatic presence](https://docs.slack.dev/apis/web-api/user-presence-and-status/). While the app is visible it connects to Slack and signals focus and real interaction. The active indicator reflects what Slack reports. Background alerts do not keep you active.
 - Enable **Background alerts** and allow notifications. An ongoing notification has a **Stop** action. Tap a message alert to open its conversation. Alerts cover new unread DMs and mentions in top-level messages. FossSlack uses its own rules and does not mirror Slack’s mute, DND or keyword settings.
-- Inbox checks run about every 15 seconds and the open conversation refreshes about every 5 seconds. This costs battery and data. Android power saving, rate limits and connection loss can delay checks. Reopen FossSlack after a restart or force stop. Do not rely on preview builds for urgent alerts.
+- A foreground connection listens for message events and refreshes the affected conversation immediately. As a fallback the inbox is checked about every 15 seconds and the open conversation about every 5 seconds. Background alerts use the inbox checks. This costs battery and data. Android power saving, rate limits and connection loss can delay checks. Reopen FossSlack after a restart or force stop. Do not rely on preview builds for urgent alerts.
 
 ## Privacy
 
-The sign-in page belongs to Slack. FossSlack never asks for your password in a native form. It uses the authenticated session for your selected workspace, stores it encrypted with an Android Keystore key, and clears the sign-in WebView’s cookies and web storage. API requests go directly to Slack. The app keeps messages and drafts in memory. It saves the alert preference and timestamps keyed by hashed conversation IDs so a restarted listener can avoid duplicate alerts. Android may retain notification previews and history according to your system settings.
+The sign-in page belongs to Slack. FossSlack never asks for your password in a native form. It uses the authenticated session for your selected workspace, stores it encrypted with an Android Keystore key, and clears the sign-in WebView’s cookies and web storage. API requests go directly to Slack. The app keeps messages, drafts and decoded images in memory. An upcoming status is stored encrypted until it is sent, cancelled or expires. Screenshots are allowed, including on the sign-in page. It saves the alert preference and timestamps keyed by hashed conversation IDs so a restarted listener can avoid duplicate alerts. Android may retain notification previews and history according to your system settings.
 
 **Sign out** removes this device’s saved session and notification state. To revoke a session at Slack, use Slack’s account settings. Never include a password, cookie, session token, or private messages in a bug report.
 
@@ -56,4 +58,4 @@ Use JDK 17, Android SDK 35 and the included Gradle wrapper. Set `ANDROID_HOME` t
 
 ## License
 
-[GPL-3.0-or-later](LICENSE). FossSlack is independent of Slack Technologies and Salesforce. Slack is a trademark of its owner.
+[GPL-3.0-or-later](LICENSE). The Unicode shortcode table is derived from [emoji-data](https://github.com/iamcal/emoji-data) under its [MIT license](app/src/main/resources/fossslack-emoji-license.txt). FossSlack is independent of Slack Technologies and Salesforce. Slack is a trademark of its owner.

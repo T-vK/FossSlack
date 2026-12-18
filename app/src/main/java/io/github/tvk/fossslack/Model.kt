@@ -1,5 +1,8 @@
 package io.github.tvk.fossslack
 
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+
 data class Account(val team: String, val teamId: String, val user: String, val userId: String)
 data class Contact(val id: String, val name: String)
 data class Room(
@@ -12,8 +15,27 @@ data class Room(
     val latest: String = "0",
     val mentionsKnown: Boolean = true,
 )
-data class Message(val id: String, val author: String, val text: String, val mine: Boolean, val mentionsMe: Boolean = false)
+data class Message(
+    val id: String,
+    val author: String,
+    val text: String,
+    val mine: Boolean,
+    val mentionsMe: Boolean = false,
+    val replyCount: Int = 0,
+    val threadTs: String? = null,
+    val images: List<SlackImage> = emptyList(),
+    val markup: SlackMarkup? = null,
+)
 enum class Presence { AUTO, AWAY }
+internal data class PresenceStatus(val mode: Presence, val active: Boolean)
+
+/** Suspends for the connection's lifetime. Each hello may be delivered on any thread. */
+internal interface PresenceConnection {
+    val changes: Flow<String> get() = emptyFlow()
+    suspend fun connect(onConnected: () -> Unit)
+    fun userInteraction() {}
+}
+
 data class Inbox(
     val rooms: List<Room>,
     val presence: Presence,
@@ -25,14 +47,19 @@ fun interface Rpc {
     suspend fun call(method: String, args: Map<String, String>): kotlinx.serialization.json.JsonObject
 }
 
-interface Slack {
+internal interface Slack {
+    val profile: Profile? get() = null
+    val connection: PresenceConnection? get() = null
     suspend fun account(): Account
     suspend fun inbox(): Inbox
     suspend fun openDirect(userId: String): Room
     suspend fun history(roomId: String, after: String? = null): List<Message> // oldest first, id is Slack ts
-    suspend fun send(roomId: String, text: String)
+    /** Parent when returned by Slack, followed by replies in chronological order. */
+    suspend fun replies(roomId: String, threadTs: String, after: String? = null): List<Message>
+    suspend fun send(roomId: String, text: String, threadTs: String? = null)
     suspend fun mark(roomId: String, timestamp: String)
     suspend fun presence(value: Presence)
+    suspend fun refreshPresence(): PresenceStatus
 }
 
 class SlackError(val code: String, val retrySeconds: Int? = null) : Exception(code)
@@ -48,12 +75,21 @@ data class Screen(
     val error: String? = null,
     val draft: String = "",
     val checkingLogin: Boolean = true,
+    /** In a thread, [messages] contains only the replies to this parent. */
+    val thread: Message? = null,
+    val status: ProfileStatus? = null,
+    val scheduled: ScheduledStatus? = null,
+    val savingStatus: Boolean = false,
 )
 
 interface Actions {
+    fun loadStatus() {}
+    fun saveStatus(status: ProfileStatus, startsAt: Long) {}
+    fun cancelScheduledStatus() {}
     fun login()
     fun logout()
     fun open(room: Room)
+    fun openThread(message: Message)
     fun back()
     fun refresh()
     fun draft(text: String)

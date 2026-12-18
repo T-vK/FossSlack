@@ -16,8 +16,8 @@ internal class SlackRpc(
     private val client = client.newBuilder().callTimeout(25, TimeUnit.SECONDS)
         .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
     private val methods = setOf(
-        "auth.test", "users.list", "users.conversations", "users.getPresence", "users.setPresence",
-        "client.counts", "conversations.open", "conversations.info", "conversations.history", "conversations.mark", "chat.postMessage",
+        "auth.test", "users.list", "users.profile.get", "users.profile.set", "users.conversations", "users.getPresence", "users.setPresence",
+        "client.counts", "conversations.open", "conversations.info", "conversations.history", "conversations.replies", "conversations.mark", "emoji.list", "chat.postMessage",
     )
     override suspend fun call(method: String, args: Map<String, String>): JsonObject = withContext(Dispatchers.IO) {
         require(method in methods && "token" !in args)

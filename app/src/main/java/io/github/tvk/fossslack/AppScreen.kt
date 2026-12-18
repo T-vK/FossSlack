@@ -58,7 +58,7 @@ fun FossSlackScreen(state: Screen, actions: Actions) {
     }
 }
 
-private enum class Page { WORKSPACE, ACCOUNT, NEW_DM }
+private enum class Page { WORKSPACE, ACCOUNT, NEW_DM, STATUS }
 
 @Composable
 private fun AccountScreen(state: Screen, actions: Actions) {
@@ -66,6 +66,7 @@ private fun AccountScreen(state: Screen, actions: Actions) {
     val room = state.room
     val account = state.account
     val pages = rememberSaveableStateHolder()
+    LaunchedEffect(account?.teamId, account?.userId) { if (account != null) actions.loadStatus() }
     LaunchedEffect(room?.id) { if (room != null) page = Page.WORKSPACE }
     BackHandler(enabled = account != null && (room != null || page != Page.WORKSPACE)) {
         if (room != null) actions.back() else page = Page.WORKSPACE
@@ -96,6 +97,7 @@ private fun AccountScreen(state: Screen, actions: Actions) {
                     account == null -> Welcome(actions::login)
                     room != null -> key(room.id) { Conversation(room, state, actions) }
                     page == Page.ACCOUNT -> Preferences(account, state, actions) { page = Page.WORKSPACE }
+                    page == Page.STATUS -> StatusEditor(state, actions) { page = Page.WORKSPACE }
                     page == Page.NEW_DM -> ContactPicker(
                         account, state.inbox?.contacts.orEmpty(),
                         back = { page = Page.WORKSPACE },
@@ -108,6 +110,7 @@ private fun AccountScreen(state: Screen, actions: Actions) {
                         Workspace(account, state, actions,
                             preferences = { page = Page.ACCOUNT },
                             compose = { page = Page.NEW_DM },
+                            editStatus = { page = Page.STATUS },
                         )
                     }
                 }
@@ -154,17 +157,22 @@ internal fun Tool(tag: String, description: String, image: ImageVector, action: 
 }
 
 @Composable
-internal fun Bar(title: String, back: () -> Unit, refresh: (() -> Unit)? = null) {
+internal fun Bar(title: String, back: () -> Unit, refresh: (() -> Unit)? = null, subtitle: String? = null) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Tool("back", "Back", Icons.AutoMirrored.Rounded.ArrowBack, back)
-        Text(
-            title, Modifier.weight(1f).padding(horizontal = 4.dp),
-            style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
-        )
+        Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
+            Text(
+                title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            if (subtitle != null) Text(
+                subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
         if (refresh != null) Tool("refresh", "Refresh", Icons.Rounded.Refresh, refresh)
     }
 }

@@ -1,7 +1,9 @@
 package io.github.tvk.fossslack
 
+import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -14,10 +16,34 @@ private val channel = Room("C1", "design", direct = false)
 private fun row(ts: String, mine: Boolean = false, mention: Boolean = false) =
     Message(ts, if (mine) "Me" else "Lin", "Message $ts", mine, mention)
 
+private class FakePresence : PresenceConnection {
+    override val changes = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val hellos = mutableListOf<() -> Unit>()
+    var stops = 0
+    var interactions = 0
+    var disconnect = false
+
+    override suspend fun connect(onConnected: () -> Unit) {
+        hellos.add(onConnected)
+        try {
+            if (disconnect) throw IOException("Socket offline")
+            awaitCancellation()
+        } finally {
+            stops++
+        }
+    }
+
+    override fun userInteraction() { interactions++ }
+}
+
 private class FakeSlack(val userId: String = "U1") : Slack {
     var rooms = listOf(dm, channel)
     var mode = Presence.AUTO
     var checks = 0
+    override var connection: PresenceConnection? = null
+    var serverActive = true
+    var presenceReads = 0
+    var presenceGate: CompletableDeferred<Unit>? = null
     var accountGate: CompletableDeferred<Unit>? = null
     var sendGate: CompletableDeferred<Unit>? = null
     var historyGate: CompletableDeferred<Unit>? = null
@@ -25,6 +51,9 @@ private class FakeSlack(val userId: String = "U1") : Slack {
     var sendFailure: SlackError? = null
     val historyFailures = mutableMapOf<String, SlackError>()
     val rows = mutableMapOf<String, List<Message>>()
+    val threads = mutableMapOf<String, List<Message>>()
+    val threadRequests = mutableListOf<Triple<String, String, String?>>()
+    val sentThreads = mutableListOf<String?>()
     val requests = mutableListOf<Pair<String, String?>>()
     val sends = mutableListOf<Pair<String, String>>()
     val opened = mutableListOf<String>()
@@ -39,7 +68,13 @@ private class FakeSlack(val userId: String = "U1") : Slack {
     override suspend fun inbox(): Inbox {
         checks++
         inboxFailure?.let { throw it }
-        return Inbox(rooms, mode, mode == Presence.AUTO, listOf(Contact("U2", dm.title)))
+        return Inbox(rooms, mode, serverActive && mode == Presence.AUTO, listOf(Contact("U2", dm.title)))
+    }
+
+    override suspend fun refreshPresence(): PresenceStatus {
+        presenceReads++
+        presenceGate?.await()
+        return PresenceStatus(mode, serverActive && mode == Presence.AUTO)
     }
 
     override suspend fun openDirect(userId: String): Room {
@@ -56,11 +91,22 @@ private class FakeSlack(val userId: String = "U1") : Slack {
         return rows[roomId].orEmpty().filter { after == null || it.id.toBigDecimal() >= after.toBigDecimal() }
     }
 
-    override suspend fun send(roomId: String, text: String) {
+    override suspend fun replies(roomId: String, threadTs: String, after: String?): List<Message> {
+        threadRequests.add(Triple(roomId, threadTs, after))
+        historyGate?.await()
+        return threads[threadTs].orEmpty().filter {
+            it.id == threadTs || after == null || it.id.toBigDecimal() >= after.toBigDecimal()
+        }
+    }
+
+    override suspend fun send(roomId: String, text: String, threadTs: String?) {
         sends.add(roomId to text)
+        sentThreads.add(threadTs)
         sendGate?.await()
         sendFailure?.let { throw it }
-        rows[roomId] = rows[roomId].orEmpty() + Message("101.00000${sends.size}", "Me", text, mine = true)
+        val message = Message("101.00000${sends.size}", "Me", text, mine = true, threadTs = threadTs)
+        if (threadTs == null) rows[roomId] = rows[roomId].orEmpty() + message
+        else threads[threadTs] = threads[threadTs].orEmpty() + message
     }
 
     override suspend fun mark(roomId: String, timestamp: String) {
@@ -100,6 +146,34 @@ class ControllerTest {
     private fun TestScope.tick(millis: Long) {
         advanceTimeBy(millis)
         runCurrent()
+    }
+
+    @Test fun foregroundMessagesRefreshImmediatelyAndBackgroundDropsEvents() = runTest {
+        val f = Fixture(this)
+        val socket = FakePresence()
+        f.slack.connection = socket
+        f.start()
+        runCurrent()
+        f.app.open(dm)
+        runCurrent()
+        val checks = f.slack.checks
+        val now = testScheduler.currentTime
+        f.slack.rows[dm.id] = listOf(row("101.0"))
+        socket.changes.emit(dm.id)
+        runCurrent()
+        assertEquals(now, testScheduler.currentTime)
+        assertEquals(f.slack.rows[dm.id], f.screen.messages)
+        assertEquals(checks, f.slack.checks)
+        socket.changes.emit(channel.id)
+        runCurrent()
+        assertEquals(checks + 1, f.slack.checks)
+        f.app.foreground(false)
+        runCurrent()
+        val before = f.slack.requests.size
+        socket.changes.emit(dm.id)
+        runCurrent()
+        assertEquals(before, f.slack.requests.size)
+        assertEquals(0, socket.changes.subscriptionCount.value)
     }
 
     @Test fun signedOutHasNoPollingOrAlertSideEffects() = runTest {
@@ -166,6 +240,154 @@ class ControllerTest {
         assertEquals("3.0", f.screen.messages.first().id)
         assertEquals("502.0", f.screen.messages.last().id)
         assertEquals(dm.id to "502.0", f.slack.marks.last())
+    }
+
+    @Test fun threadRepliesHaveIndependentDraftAndNeverMarkTheirRoomRead() = runTest {
+        val f = Fixture(this)
+        val parent = row("3.01")
+        val other = row("3.02")
+        val first = row("4.1").copy(threadTs = parent.id)
+        f.slack.rows[channel.id] = listOf(parent, other)
+        f.slack.threads[parent.id] = listOf(parent, first)
+        f.slack.threads[other.id] = listOf(other)
+        f.start()
+        runCurrent()
+        f.app.open(channel)
+        runCurrent()
+        f.app.draft("For the room")
+        f.app.openThread(parent)
+        runCurrent()
+        assertEquals(parent.id, f.screen.thread!!.id)
+        assertEquals(1, f.screen.thread!!.replyCount)
+        assertEquals(listOf(first), f.screen.messages)
+        assertEquals("", f.screen.draft)
+        f.app.draft("Thread draft")
+        f.app.back()
+        runCurrent()
+        assertEquals(channel.id, f.screen.room!!.id)
+        assertNull(f.screen.thread)
+        assertEquals("For the room", f.screen.draft)
+        assertEquals(1, f.screen.messages.first().replyCount)
+        f.app.openThread(other)
+        runCurrent()
+        assertEquals("", f.screen.draft)
+        f.app.back()
+        runCurrent()
+        f.app.openThread(parent)
+        runCurrent()
+        assertEquals("Thread draft", f.screen.draft)
+        f.app.send()
+        f.app.send()
+        runCurrent()
+        assertEquals(listOf(parent.id), f.slack.sentThreads)
+        assertEquals(listOf(channel.id to "Thread draft"), f.slack.sends)
+        assertEquals("Thread draft", f.screen.messages.last().text)
+        assertEquals("", f.screen.draft)
+        assertEquals(2, f.screen.thread!!.replyCount)
+        assertEquals(Triple(channel.id, parent.id, first.id), f.slack.threadRequests.last())
+        assertEquals(listOf(channel.id to other.id), f.slack.marks)
+        f.app.back()
+        runCurrent()
+        assertEquals("For the room", f.screen.draft)
+        assertEquals(2, f.screen.messages.first().replyCount)
+    }
+
+    @Test fun broadcastResolvesRealParentAndPollsRepliesOnlyWhileVisible() = runTest {
+        val f = Fixture(this)
+        val root = row("2.0")
+        val broadcast = row("4.0").copy(threadTs = root.id)
+        f.slack.rows[dm.id] = listOf(broadcast)
+        f.slack.threads[root.id] = listOf(root, broadcast)
+        f.start(alerts = true)
+        f.app.serviceRunning(true)
+        runCurrent()
+        f.app.open(dm)
+        runCurrent()
+        f.app.openThread(broadcast)
+        runCurrent()
+        assertEquals(root.id, f.screen.thread!!.id)
+        assertEquals(root.text, f.screen.thread!!.text)
+        assertEquals(listOf(broadcast), f.screen.messages)
+        val second = row("5.0").copy(threadTs = root.id)
+        f.slack.threads[root.id] = listOf(root, broadcast, second)
+        tick(15_000)
+        assertEquals(Triple(dm.id, root.id, broadcast.id), f.slack.threadRequests.last())
+        assertEquals(listOf(broadcast, second), f.screen.messages)
+        assertEquals(listOf(dm.id to broadcast.id), f.slack.marks)
+        val requests = f.slack.threadRequests.size
+        f.app.foreground(false)
+        f.app.refreshVisibleConversation()
+        tick(30_000)
+        assertEquals(requests, f.slack.threadRequests.size)
+        f.app.foreground(true)
+        runCurrent()
+        assertEquals(requests + 1, f.slack.threadRequests.size)
+    }
+
+    @Test fun leavingThreadIgnoresDelayedHistoryAndDoesNotOverwriteRoomDraftOnLateSend() = runTest {
+        val f = Fixture(this)
+        val root = row("3.0")
+        f.slack.rows[channel.id] = listOf(root)
+        f.slack.threads[root.id] = listOf(root, row("4.0"))
+        f.start()
+        runCurrent()
+        f.app.open(channel)
+        runCurrent()
+        val gate = CompletableDeferred<Unit>()
+        f.slack.historyGate = gate
+        f.app.openThread(root)
+        runCurrent()
+        f.app.back()
+        gate.complete(Unit)
+        runCurrent()
+        assertNull(f.screen.thread)
+        assertEquals(listOf(root), f.screen.messages)
+        f.app.openThread(root)
+        runCurrent()
+        f.app.draft("Only the thread")
+        val send = CompletableDeferred<Unit>()
+        f.slack.sendGate = send
+        f.app.send()
+        runCurrent()
+        f.app.back()
+        f.app.draft("Different draft")
+        send.complete(Unit)
+        runCurrent()
+        assertEquals("Different draft", f.screen.draft)
+        assertEquals(listOf(root.id), f.screen.messages.map(Message::id))
+        assertFalse(f.screen.sending)
+        assertNull(f.screen.thread)
+        f.app.openThread(root)
+        runCurrent()
+        assertEquals("", f.screen.draft)
+        assertEquals("Only the thread", f.screen.messages.last().text)
+    }
+
+    @Test fun liveReloadMergesChangedParentsCoalescesBurstsAndLeavesPollScheduleAlone() = runTest {
+        val f = Fixture(this)
+        val root = row("3.0")
+        val last = row("5.0")
+        f.slack.rows[dm.id] = listOf(root, last)
+        f.start()
+        runCurrent()
+        f.app.open(dm)
+        runCurrent()
+        val gate = CompletableDeferred<Unit>()
+        f.slack.historyGate = gate
+        f.app.refreshVisibleConversation()
+        runCurrent()
+        repeat(30) { f.app.refreshVisibleConversation() }
+        f.slack.rows[dm.id] = listOf(root.copy(replyCount = 3), last)
+        gate.complete(Unit)
+        tick(500)
+        assertEquals(listOf(null, null, null), f.slack.requests.map { it.second })
+        assertEquals(3, f.screen.messages.first().replyCount)
+        assertEquals(2, f.screen.messages.size)
+        assertEquals(1, f.slack.checks)
+        assertEquals(listOf(dm.id to last.id), f.slack.marks)
+        tick(14_500)
+        assertEquals(2, f.slack.checks)
+        assertEquals(dm.id to last.id, f.slack.requests.last())
     }
 
     @Test fun postingThrottlesDoubleTapsAndPreservesFailedDraftWithoutAutomaticResend() = runTest {
@@ -259,6 +481,155 @@ class ControllerTest {
         runCurrent()
         assertEquals(listOf(Presence.AWAY, Presence.AUTO), f.slack.modes)
         assertTrue(f.screen.inbox!!.active)
+    }
+
+    @Test fun helloRefreshesOnlyPresenceTwiceAndNeverAssumesASocketMakesYouActive() = runTest {
+        val f = Fixture(this)
+        val socket = FakePresence()
+        f.slack.connection = socket
+        f.slack.serverActive = false
+        f.start()
+        runCurrent()
+        f.app.open(dm)
+        f.app.draft("pending")
+        runCurrent()
+        val before = f.screen
+        assertFalse(before.inbox!!.active)
+        socket.hellos.single().invoke()
+        runCurrent()
+        assertEquals(1, f.slack.presenceReads)
+        assertEquals(before, f.screen)
+        f.slack.serverActive = true
+        tick(1_999)
+        assertFalse(f.screen.inbox!!.active)
+        tick(1)
+        assertEquals(before.copy(inbox = before.inbox.copy(active = true)), f.screen)
+        tick(2_000)
+        assertEquals(2, f.slack.presenceReads)
+        assertEquals(1, f.slack.checks)
+        assertEquals(1, f.slack.requests.size)
+        assertTrue(f.slack.modes.isEmpty())
+    }
+
+    @Test fun onlyValidatedVisibleSessionsConnectAndForwardRealInteractionsAfterHello() = runTest {
+        val f = Fixture(this)
+        val socket = FakePresence()
+        val login = CompletableDeferred<Unit>()
+        f.slack.connection = socket
+        f.slack.accountGate = login
+        f.start(alerts = true)
+        runCurrent()
+        assertTrue(socket.hellos.isEmpty())
+        f.app.foreground(false)
+        f.app.serviceRunning(true)
+        login.complete(Unit)
+        runCurrent()
+        assertNotNull(f.screen.account)
+        assertTrue(socket.hellos.isEmpty())
+
+        f.app.foreground(true)
+        runCurrent()
+        f.app.userInteraction()
+        assertEquals(0, socket.interactions)
+        val firstHello = socket.hellos.single()
+        firstHello()
+        runCurrent()
+        f.app.userInteraction()
+        assertEquals(1, socket.interactions)
+        f.app.refresh()
+        f.app.serviceRunning(true)
+        f.app.foreground(true)
+        runCurrent()
+        assertEquals(1, socket.hellos.size)
+        f.app.foreground(false)
+        f.app.userInteraction()
+        runCurrent()
+        assertEquals(1, socket.stops)
+        val checks = f.slack.checks
+        tick(15_000)
+        assertEquals(checks + 1, f.slack.checks)
+        assertEquals(1, f.slack.presenceReads)
+
+        f.app.foreground(true)
+        runCurrent()
+        assertEquals(2, socket.hellos.size)
+        firstHello()
+        runCurrent()
+        f.app.userInteraction()
+        assertEquals(1, socket.interactions)
+        socket.hellos.last().invoke()
+        runCurrent()
+        f.app.userInteraction()
+        assertEquals(2, socket.interactions)
+        f.app.logout()
+        f.app.userInteraction()
+        tick(3_000)
+        assertEquals(2, socket.stops)
+        assertEquals(2, socket.interactions)
+        assertEquals(2, f.slack.presenceReads)
+        assertNull(f.screen.inbox)
+    }
+
+    @Test fun reconnectReplacesTheDelayedReadAndNeverResetsManualAway() = runTest {
+        val f = Fixture(this)
+        val socket = FakePresence()
+        f.slack.connection = socket
+        f.slack.mode = Presence.AWAY
+        f.start()
+        runCurrent()
+        val hello = socket.hellos.single()
+        hello()
+        tick(1_000)
+        hello()
+        tick(1_000)
+        assertEquals(2, f.slack.presenceReads)
+        tick(1_000)
+        assertEquals(3, f.slack.presenceReads)
+        assertEquals(Presence.AWAY, f.screen.inbox!!.presence)
+        assertFalse(f.screen.inbox!!.active)
+        assertTrue(f.slack.modes.isEmpty())
+    }
+
+    @Test fun restoringAnotherAccountDropsInFlightAndLatePresenceEvents() = runTest {
+        val f = Fixture(this)
+        val socket = FakePresence()
+        val gate = CompletableDeferred<Unit>()
+        f.slack.connection = socket
+        f.slack.mode = Presence.AWAY
+        f.slack.presenceGate = gate
+        f.start()
+        runCurrent()
+        val stale = socket.hellos.single()
+        stale()
+        runCurrent()
+        assertEquals(1, f.slack.presenceReads)
+        val other = FakeSlack("U2")
+        f.app.restore(other)
+        runCurrent()
+        gate.complete(Unit)
+        stale()
+        tick(3_000)
+        assertEquals(1, socket.stops)
+        assertEquals(1, f.slack.presenceReads)
+        assertEquals("U2", f.screen.account!!.userId)
+        assertTrue(f.screen.inbox!!.active)
+        assertEquals(Presence.AUTO, f.screen.inbox!!.presence)
+    }
+
+    @Test fun failedSocketDoesNotBreakNormalPollingOrAuthentication() = runTest {
+        val f = Fixture(this)
+        val socket = FakePresence().apply { disconnect = true }
+        f.slack.connection = socket
+        f.start()
+        runCurrent()
+        f.app.userInteraction()
+        tick(30_000)
+        assertEquals(1, socket.stops)
+        assertEquals(0, socket.interactions)
+        assertEquals(0, f.slack.presenceReads)
+        assertEquals(3, f.slack.checks)
+        assertNotNull(f.screen.account)
+        assertNull(f.screen.error)
     }
 
     @Test fun pollingPausesWithoutForegroundOrServiceAndRestartsOnlyOnce() = runTest {

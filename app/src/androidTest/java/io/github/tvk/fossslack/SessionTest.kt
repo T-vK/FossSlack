@@ -1,6 +1,9 @@
 package io.github.tvk.fossslack
 
+import android.app.job.JobScheduler
+import android.content.ComponentName
 import android.content.Context
+import android.util.Base64
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -10,6 +13,56 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class SessionTest {
+    @Test fun scheduledStatusSurvivesReopeningWithoutPlaintextOrJobExtrasAndCanBeCancelled() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("private", Context.MODE_PRIVATE)
+        val scheduler = requireNotNull(context.getSystemService(JobScheduler::class.java))
+        val service = ComponentName(context, StatusJob::class.java)
+        fun jobs() = scheduler.allPendingJobs.filter { it.service == service }
+        check(!prefs.contains("workspace") && !prefs.contains("scheduled") && jobs().isEmpty()) {
+            "Run on an isolated test install."
+        }
+        val store = SessionStore(context)
+        val schedule = AndroidStatusSchedule(context, store)
+        val start = System.currentTimeMillis() / 1000 + 86_400L
+        val status = ProfileStatus("Private planning session", ":secret_fixture:", start + 3600)
+        val change = ScheduledStatus(status, start)
+        try {
+            store.save(Session("xoxc-testfixture", "TTEST", "d=fakesession"))
+            schedule.replace(change)
+            val reopened = AndroidStatusSchedule(context, SessionStore(context))
+            assertEquals(change, reopened.read())
+            val job = jobs().single()
+            assertTrue(job.isPersisted)
+            assertTrue(job.minLatencyMillis > 0)
+            assertTrue(job.extras.isEmpty)
+            assertTrue(job.transientExtras.isEmpty)
+            assertNull(job.clipData)
+
+            val encoded = requireNotNull(prefs.getString("scheduled", null))
+            val bytes = Base64.decode(encoded, Base64.NO_WRAP)
+            for (value in listOf(status.text, status.emoji, start.toString(), status.expiresAt.toString())) {
+                assertFalse(prefs.all.toString().contains(value))
+                assertFalse(bytes.decodeToString().contains(value))
+            }
+            // Replacing the pending change reuses the one job and authenticates a fresh payload.
+            val next = change.copy(startsAt = start + 60)
+            reopened.replace(next)
+            assertEquals(job.id, jobs().single().id)
+            assertEquals(next, schedule.read())
+            bytes[0] = (bytes[0].toInt() xor 1).toByte()
+            prefs.edit().putString("scheduled", Base64.encodeToString(bytes, Base64.NO_WRAP)).apply()
+            assertNull(reopened.read())
+            reopened.replace(null)
+            assertFalse(prefs.contains("scheduled"))
+            assertNull(schedule.read())
+            assertTrue(jobs().isEmpty())
+        } finally {
+            schedule.clear()
+            InstrumentationRegistry.getInstrumentation().runOnMainSync { store.clear() }
+        }
+    }
+
     @Test fun encryptedStorageDetectsTamperingAndLogoutClearsSession() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val store = SessionStore(context)

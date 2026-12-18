@@ -1,6 +1,7 @@
 package io.github.tvk.fossslack
 
 import android.content.Context
+import kotlinx.serialization.json.*
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -61,7 +62,7 @@ internal class SessionStore(context: Context) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key)
         val data = cipher.iv + cipher.doFinal((session.teamId + "\n" + session.token + "\n" + session.workspaceCookie).toByteArray())
-        check(prefs.edit().putString("workspace", Base64.encodeToString(data, Base64.NO_WRAP)).commit())
+        check(prefs.edit().remove("scheduled").putString("workspace", Base64.encodeToString(data, Base64.NO_WRAP)).commit())
     }
 
     fun load(): Session? {
@@ -72,6 +73,36 @@ internal class SessionStore(context: Context) {
         val plain = cipher.doFinal(data, 12, data.size - 12).decodeToString()
         val (team, token, cookie) = plain.split('\n')
         return Session(token, team, cookie)
+    }
+
+    fun schedule(value: ScheduledStatus?) {
+        if (value == null) {
+            if (!prefs.edit().remove("scheduled").commit()) throw SlackError("schedule_failed")
+            return
+        }
+        try {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, store.getKey(alias, null) as SecretKey)
+            cipher.updateAAD("scheduled".toByteArray())
+            val plain = value.startsAt.toString() + "\n" + value.status.payload()
+            val data = cipher.iv + cipher.doFinal(plain.toByteArray())
+            check(prefs.edit().putString("scheduled", Base64.encodeToString(data, Base64.NO_WRAP)).commit())
+        } catch (_: Exception) {
+            throw SlackError("schedule_failed")
+        }
+    }
+
+    fun scheduled(): ScheduledStatus? {
+        val encoded = prefs.getString("scheduled", null) ?: return null
+        return runCatching {
+            val data = Base64.decode(encoded, Base64.NO_WRAP)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, store.getKey(alias, null) as SecretKey, GCMParameterSpec(128, data, 0, 12))
+            cipher.updateAAD("scheduled".toByteArray())
+            val plain = cipher.doFinal(data, 12, data.size - 12).decodeToString()
+            ScheduledStatus(Json.parseToJsonElement(plain.substringAfter('\n')).jsonObject.toStatus(),
+                plain.substringBefore('\n').toLong())
+        }.getOrNull()
     }
 
     fun clear() {

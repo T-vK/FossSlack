@@ -6,7 +6,9 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -97,6 +99,7 @@ class SlackClientTest {
             expect("conversations.mark") { assertEquals(mapOf("channel" to "C1", "ts" to "11.000002"), it) }
             expect("chat.postMessage") {
                 assertEquals("C1", it["channel"])
+                assertFalse("thread_ts" in it)
                 assertEquals("Hey &lt;@U3&gt; &amp; hello\n☀", it["text"])
                 assertEquals("false", it["unfurl_links"])
                 assertEquals("false", it["unfurl_media"])
@@ -126,8 +129,9 @@ class SlackClientTest {
                 Message("11.000001", "me", "Hello", true),
                 Message("11.000002", "Ada", "Hi @me, check #private & this", false, true),
             ),
-            messages,
+            messages.map { it.copy(markup = null) },
         )
+        assertEquals(messages.last().text, messages.last().markup?.text)
         client.mark("C1", messages.last().id)
         client.send("C1", "Hey <@U3> & hello\n☀")
         client.presence(Presence.AWAY)
@@ -170,6 +174,41 @@ class SlackClientTest {
         assertFalse(client.inbox().active)
         clock = 1_900_000
         assertEquals("Renamed", client.inbox().rooms.single().title)
+        rpc.done()
+    }
+
+    @Test fun helloBypassesPresenceCacheAndNormalPollsReuseTheNewServerAnswer() = runBlocking {
+        var clock = 0L
+        val counts = """{"channels":[]}"""
+        val rpc = Script().apply {
+            expect("auth.test", auth)
+            expect("users.list", users)
+            expect("users.conversations", counts)
+            expect("client.counts", counts)
+            expect("users.getPresence", """{"presence":"away","manual_away":false}""")
+            expect("users.getPresence", """{"presence":"active","manual_away":false}""")
+            expect("client.counts", counts)
+            expect("users.getPresence", """{"presence":"away","manual_away":true}""")
+            expect("client.counts", counts)
+            failWith("users.getPresence", "offline")
+            expect("client.counts", counts)
+            expect("users.getPresence", """{"presence":"active","manual_away":false}""")
+        }
+        val socket = object : PresenceConnection {
+            override suspend fun connect(onConnected: () -> Unit) = error("Controller owns connection lifetime")
+        }
+        val client = SlackClient(rpc, connection = socket) { clock }
+        assertSame(socket, client.connection)
+        assertFalse(client.inbox().active)
+        clock = 100
+        assertEquals(PresenceStatus(Presence.AUTO, true), client.refreshPresence())
+        assertTrue(client.inbox().active)
+        clock = 2_100
+        assertEquals(PresenceStatus(Presence.AWAY, false), client.refreshPresence())
+        clock = 31_000
+        assertEquals(Presence.AWAY, client.inbox().presence)
+        errorCode("offline") { client.refreshPresence() }
+        assertTrue(client.inbox().active)
         rpc.done()
     }
 
@@ -273,6 +312,79 @@ class SlackClientTest {
         rpc.done()
     }
 
+    @Test fun threadPagesKeepOneParentAttachmentsAndReplyWithoutBroadcasting() = runBlocking {
+        val rpc = Script().apply {
+            expect("auth.test", auth)
+            expect("conversations.history", """{"messages":[
+                {"ts":"10.0","thread_ts":"10.0","text":"Parent","reply_count":2}
+            ]}""")
+            expect("conversations.replies", """{"messages":[
+                {"ts":"10.0","thread_ts":"10.0","text":"Parent","reply_count":2},
+                {"ts":"10.1","thread_ts":"10.0","text":"Hi <@W2>"},
+                {"ts":"10.3","thread_ts":"7.2","text":"Wrong thread"}
+            ],"response_metadata":{"next_cursor":"page2"}}""") {
+                assertEquals("10.0", it["ts"])
+                assertEquals("C1", it["channel"])
+                assertNull(it["oldest"])
+            }
+            expect("conversations.replies", """{"messages":[
+                {"ts":"10.0","thread_ts":"10.0","text":"Parent","reply_count":2},
+                {"ts":"10.1","thread_ts":"10.0","text":"Hi <@W2>"},
+                {"ts":"10.2","thread_ts":"10.0","text":"","files":[
+                    {"mimetype":"image/png","url_private":"https://files.slack.com/photo.png"}
+                ]}
+            ]}""") {
+                assertEquals("page2", it["cursor"])
+                assertEquals("10.0", it["ts"])
+            }
+            expect("chat.postMessage") {
+                assertEquals("C1", it["channel"])
+                assertEquals("10.0", it["thread_ts"])
+                assertEquals("&lt;yes&gt;", it["text"])
+                assertNull(it["reply_broadcast"])
+            }
+            expect("conversations.replies", """{"messages":[
+                {"ts":"10.0","thread_ts":"10.0","reply_count":3,"text":"Parent"},
+                {"ts":"10.2","thread_ts":"10.0","text":"already seen"},
+                {"ts":"10.4","thread_ts":"10.0","text":"&lt;yes&gt;","user":"W2"}
+            ]}""") { assertEquals("10.2", it["oldest"]) }
+        }
+        val client = SlackClient(rpc)
+        val parent = client.history("C1").single()
+        assertEquals(2, parent.replyCount)
+        val thread = client.replies("C1", parent.id)
+        assertEquals(listOf("10.0", "10.1", "10.2"), thread.map { it.id })
+        assertTrue(thread[1].mentionsMe)
+        assertEquals("10.0", thread[1].threadTs)
+        assertEquals("https://files.slack.com/photo.png", thread[2].images.single().original)
+        client.send("C1", "<yes>", parent.id)
+        val updates = client.replies("C1", parent.id, thread.last().id)
+        assertEquals(listOf("10.0", "10.4"), updates.map { it.id })
+        assertEquals(3, updates.first().replyCount)
+        assertTrue(updates.last().mine)
+        rpc.done()
+    }
+
+    @Test fun longThreadIsBoundedAndCatchUpStartsAfterLastLoadedTimestamp() = runBlocking {
+        val rpc = Script().apply {
+            expect("auth.test", auth)
+            repeat(5) { index ->
+                val ts = 2 + index
+                expect("conversations.replies", """{"messages":[{"ts":"$ts","thread_ts":"1","text":"Reply"}],
+                    "response_metadata":{"next_cursor":"page$ts"}}""")
+            }
+            expect("conversations.replies", """{"messages":[{"ts":"7","text":"new"}]}""") {
+                assertEquals("6", it["oldest"])
+                assertNull(it["cursor"])
+            }
+        }
+        val client = SlackClient(rpc)
+        val page = client.replies("G2", "1")
+        assertEquals(5, page.size)
+        assertEquals("7", client.replies("G2", "1", page.last().id).single().id)
+        rpc.done()
+    }
+
     @Test fun staleUnknownCountsNeitherExposeArchivedRoomsNorDefeatDirectoryCache() = runBlocking {
         val rpc = Script().apply {
             expect("auth.test", auth)
@@ -367,13 +479,16 @@ class SlackClientTest {
         errorCode("invalid_channel") { client.send("C1/../evil", "hello") }
         errorCode("no_text") { client.send("D1", "  \t") }
         errorCode("invalid_ts") { client.history("C1", "1e90") }
+        errorCode("invalid_ts") { client.replies("C1", "NaN") }
+        errorCode("invalid_ts") { client.send("C1", "ok", "1.2&reply_broadcast=true") }
         errorCode("invalid_ts") { client.mark("C1", "NaN") }
         Unit
     }
 
     @Test fun textDecodingDoesNotPromoteEscapedMentionOrTreatIdsAsPrefixes() {
         val users = mapOf("U3" to "Ada")
-        fun render(raw: String) = renderSlack(raw, "U2", users, emptyMap())
+        fun render(raw: String) = slackMarkup(buildJsonObject { put("text", raw) }, "U2", users, emptyMap())
+            .let { it.text to it.mentionsMe }
         assertEquals(("<@U2> &lt; @U22 @Ada #roadmap" to false),
             render("&lt;@U2&gt; &amp;lt; <@U22> <@U3|ignore> <#C1|roadmap>"))
         assertEquals(("@here @channel @everyone" to true), render("<!here> <!channel> <!everyone>"))

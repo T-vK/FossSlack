@@ -36,7 +36,7 @@ private val Room.hasUnread get() = unread > 0 || mentions > 0
 @Composable
 internal fun Workspace(
     account: Account, state: Screen, actions: Actions,
-    preferences: () -> Unit, compose: () -> Unit,
+    preferences: () -> Unit, compose: () -> Unit, editStatus: () -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var unread by rememberSaveable { mutableStateOf(false) }
@@ -81,6 +81,30 @@ internal fun Workspace(
             Tool("refresh", "Refresh", Icons.Rounded.Refresh, actions::refresh)
             Tool("account", "Account and alerts", Icons.Rounded.Tune, preferences)
         }
+        Surface(
+            onClick = editStatus, shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth().testTag("edit-status"),
+        ) {
+            Row(
+                Modifier.heightIn(min = 48.dp).padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val color = MaterialTheme.colorScheme.primary
+                val current = state.status ?: ProfileStatus()
+                if (current.emoji.isBlank()) Icon(Icons.Rounded.AddReaction, null, tint = color)
+                else StatusEmoji(current.emoji)
+                Text(
+                    current.text.ifBlank { if (current.emoji.isBlank()) "Set a status" else "Edit status" },
+                    Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = color, style = MaterialTheme.typography.titleSmall,
+                )
+                if (state.scheduled != null) {
+                    Icon(Icons.Rounded.Schedule, "Status scheduled", Modifier.size(18.dp), tint = color)
+                }
+                Icon(Icons.Rounded.ChevronRight, "Edit status", Modifier.size(20.dp), tint = color)
+            }
+        }
+        Spacer(Modifier.height(8.dp))
         Row(
             Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),

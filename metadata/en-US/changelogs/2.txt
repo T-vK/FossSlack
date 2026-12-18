@@ -1,0 +1,4 @@
+• Sign-in fixes for invisible fields, system bar contrast, browser handoff and optional cookies. Screenshots are enabled.
+• Faster updates in open conversations and automatic presence while using FossSlack.
+• Read and reply to threads. View shared images, formatted messages and emoji.
+• Choose a status icon and text, use a preset, set a clear time or schedule one upcoming status.

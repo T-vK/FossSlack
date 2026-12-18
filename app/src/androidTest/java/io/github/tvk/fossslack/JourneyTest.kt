@@ -178,6 +178,7 @@ class JourneyTest {
                     put("user_id", "U1")
                     put("user", "Alex")
                 }
+                "users.profile.get" -> putJsonObject("profile") {}
                 "users.list" -> putJsonArray("members") {
                     addJsonObject { put("id", "U2"); put("name", "Sam") }
                 }

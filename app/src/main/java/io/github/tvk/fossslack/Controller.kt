@@ -1,8 +1,12 @@
 package io.github.tvk.fossslack
 
+import java.io.IOException
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -19,6 +23,7 @@ internal class Controller(
     private val clearAlert: (String) -> Unit,
     private val clock: () -> Long = System::currentTimeMillis,
     private val createAlerts: (() -> Alerts)? = null,
+    private val schedule: StatusSchedule? = null,
 ) {
     private val mutable = MutableStateFlow(Screen())
     val state = mutable.asStateFlow()
@@ -28,21 +33,35 @@ internal class Controller(
     private var running = false
     private var jobs = SupervisorJob(scope.coroutineContext[Job])
     private var polling: Job? = null
+    private var presenceJob: Job? = null
+    private var liveConnection: PresenceConnection? = null
     private var conversation: Job? = null
     private var tracker: Alerts? = null
     private var notificationRoom: String? = null
     private var pauseUntil = 0L
-    private val drafts = mutableMapOf<String, String>()
-    private val sending = mutableSetOf<String>()
+    private data class Target(val roomId: String, val threadTs: String? = null)
+    private val target get() = screen.room?.let { Target(it.id, screen.thread?.id) }
+    private val drafts = mutableMapOf<Target, String>()
+    private val sending = mutableSetOf<Target>()
+    private var roomHistory = emptyList<Message>()
+    private var viewRevision = 0L
+    private var liveReload: Job? = null
+    private var reloadAgain = false
     private val historyLock = Mutex()
     private val lastMarked = mutableMapOf<String, String>()
     private var transientProblem: String? = null
+    private val statusLock = Mutex()
+    private var expiration: Job? = null
+    private var scheduledStart: Job? = null
+    private var profileRead: Job? = null
 
     fun restore(client: Slack?, alerts: Boolean = false) {
         reset()
         slack = client
         mutable.value = Screen(checkingLogin = client != null, alerts = alerts && client != null)
         if (client == null) return
+        mutable.update { it.copy(scheduled = schedule?.read()) }
+        watchScheduledStatus()
         if (alerts) tracker = newTracker()
         monitor()
     }
@@ -51,9 +70,13 @@ internal class Controller(
         jobs.cancel()
         jobs = SupervisorJob(scope.coroutineContext[Job])
         polling = null
+        presenceJob = null
+        liveConnection = null
         slack = null
         tracker = null
         pauseUntil = 0L
+        liveReload = null
+        roomHistory = emptyList()
         drafts.clear()
         sending.clear()
         lastMarked.clear()
@@ -69,7 +92,7 @@ internal class Controller(
 
     fun error(text: String?) { mutable.update { it.copy(error = text) } }
 
-    private suspend fun problem(e: SlackError, automatic: Boolean = false) {
+    private suspend fun problem(e: SlackError, automatic: Boolean = false, source: Target? = null) {
         currentCoroutineContext().ensureActive()
         if (e.code in setOf("invalid_auth", "account_inactive", "token_revoked", "token_expired", "not_authed", "wrong_workspace")) {
             logout()
@@ -77,10 +100,13 @@ internal class Controller(
             return
         }
         if (e.code == "ratelimited") pauseUntil = clock() + (e.retrySeconds ?: 60).coerceIn(1, 3600) * 1000L
+        if (source != null && target != source) return
         val text = when (e.code) {
             "ratelimited" -> "Slack asked us to slow down. We’ll retry shortly."
             "offline" -> "Can’t reach Slack. Check your connection."
             "restricted_action", "no_permission", "missing_scope" -> "Slack denied this action in your workspace."
+            "invalid_status", "invalid_emoji", "status_text_too_long" -> "Check your status text and emoji."
+            "schedule_failed" -> "Android couldn’t schedule this status. Try again."
             "msg_too_long" -> "That message is too long. Shorten it and try again."
             else -> "Slack couldn’t complete the request (${e.code})."
         }
@@ -91,7 +117,86 @@ internal class Controller(
     fun foreground(value: Boolean) {
         if (visible == value) return
         visible = value
+        watchScheduledStatus()
+        if (visible && screen.status != null) loadStatus()
+        if (!visible) {
+            liveReload?.cancel()
+            presenceJob?.cancel()
+            presenceJob = null
+            liveConnection = null
+        }
         monitor()
+    }
+
+    fun userInteraction() {
+        if (visible && presenceJob?.isActive == true) liveConnection?.userInteraction()
+    }
+
+    /** The notification service may poll while hidden, but must never signal user activity. */
+    private fun startPresence(client: Slack) {
+        if (!visible || presenceJob != null) return
+        val connection = client.connection ?: return
+        // A sibling of polling so refresh, navigation and alerts never restart the socket.
+        presenceJob = scope.launch(jobs) {
+            val hellos = Channel<Unit>(Channel.CONFLATED)
+            var listening = true
+            launch {
+                hellos.receiveAsFlow().collectLatest {
+                    if (listening) liveConnection = connection
+                    updatePresence(client)
+                    // The initial hello can precede Slack's propagated presence change.
+                    delay(2_000)
+                    updatePresence(client)
+                }
+            }
+            // Events carry only room IDs. A single foreground subscription survives
+            // navigation. Coalesce inbox changes separately from the active history.
+            val inboxChanges = Channel<Unit>(Channel.CONFLATED)
+            val activity = launch {
+                connection.changes.collect { id ->
+                    if (screen.room?.id == id) refreshVisibleConversation()
+                    else inboxChanges.trySend(Unit)
+                }
+            }
+            val badges = launch {
+                for (event in inboxChanges) {
+                    if (visible && clock() >= pauseUntil) {
+                        try {
+                            refreshInbox(client)
+                        } catch (e: SlackError) {
+                            problem(e, true)
+                        }
+                    }
+                    delay(1_000)
+                }
+            }
+            try {
+                connection.connect { hellos.trySend(Unit) }
+            } catch (_: IOException) {
+                // Continue with the normal Web API polls when the socket is unavailable.
+            } catch (_: SlackError) {
+                // A workspace may support regular messaging but decline the socket.
+            } finally {
+                listening = false
+                if (isActive) liveConnection = null
+                activity.cancel()
+                badges.cancel()
+                hellos.close()
+            }
+        }
+    }
+
+    private suspend fun updatePresence(client: Slack) {
+        if (clock() < pauseUntil) return
+        try {
+            val status = client.refreshPresence()
+            currentCoroutineContext().ensureActive()
+            mutable.update { state ->
+                state.copy(inbox = state.inbox?.copy(presence = status.mode, active = status.active))
+            }
+        } catch (e: SlackError) {
+            problem(e, automatic = true)
+        }
     }
 
     fun serviceRunning(enabled: Boolean) {
@@ -135,32 +240,25 @@ internal class Controller(
                         currentCoroutineContext().ensureActive()
                         mutable.update { it.copy(account = account, checkingLogin = false, loading = true) }
                     }
-                    val current = screen.room
+                    startPresence(client)
+                    val current = target
                     if (current != null && visible) {
                         try {
-                            loadRoom(client, current)
+                            loadConversation(client, current)
                         } catch (e: SlackError) {
-                            if (e.code !in setOf("channel_not_found", "not_in_channel")) throw e
-                            if (current.id == screen.room?.id) {
+                            if (current == target && e.code == "thread_not_found" && current.threadTs != null) {
                                 back()
+                                error("This thread is no longer available.")
+                            } else if (current == target && e.code in setOf("channel_not_found", "not_in_channel")) {
+                                goToInbox()
                                 error("You no longer have access to this conversation.")
                                 return@launch
-                            }
+                            } else if (current == target) throw e
                         }
                     }
                     if (clock() >= nextInbox) {
-                        val inbox = client.inbox()
-                        currentCoroutineContext().ensureActive()
-                        mutable.update { it.copy(inbox = inbox, loading = false) }
+                        refreshInbox(client)
                         nextInbox = clock() + 15_000
-                        notificationRoom?.let { id ->
-                            notificationRoom = null
-                            inbox.rooms.find { it.id == id }?.let(::open)
-                        }
-                        val activeTracker = tracker
-                        activeTracker?.poll(inbox.rooms, client, { if (visible) screen.room?.id else null }) { room, msg ->
-                            if (tracker === activeTracker && screen.alerts) post(room, msg)
-                        }
                     }
                     if (screen.error == transientProblem) error(null)
                     backoff = 0
@@ -170,6 +268,22 @@ internal class Controller(
                 }
                 delay(maxOf(backoff, if (visible && screen.room != null) 5_000L else 15_000L))
             } while (visible || (running && screen.alerts))
+        }
+    }
+
+    private val inboxLock = Mutex()
+
+    private suspend fun refreshInbox(client: Slack) = inboxLock.withLock {
+        val inbox = client.inbox()
+        currentCoroutineContext().ensureActive()
+        mutable.update { it.copy(inbox = inbox, loading = false) }
+        notificationRoom?.let { id ->
+            notificationRoom = null
+            inbox.rooms.find { it.id == id }?.let(::open)
+        }
+        val activeTracker = tracker
+        activeTracker?.poll(inbox.rooms, client, { if (visible && screen.thread == null) screen.room?.id else null }) { room, msg ->
+            if (tracker === activeTracker && screen.alerts) post(room, msg)
         }
     }
 
@@ -199,28 +313,95 @@ internal class Controller(
     }
 
     fun open(room: Room) {
-        val client = slack ?: return
-        conversation?.cancel()
+        if (slack == null) return
         clearAlert(room.id)
-        mutable.update { it.copy(room = room, messages = emptyList(), draft = drafts[room.id].orEmpty(),
-            sending = room.id in sending, loading = true, error = null) }
+        roomHistory = emptyList()
+        show(room, null, emptyList())
+    }
+
+    fun openThread(message: Message) {
+        val room = screen.room ?: return
+        if (screen.thread != null) return
+        val selected = screen.messages.find { it.id == message.id } ?: return
+        roomHistory = screen.messages
+        // A broadcast is a reply shown in the channel. Its parent need not be
+        // in the current window; conversations.replies resolves it by thread_ts.
+        val root = selected.threadTs ?: selected.id
+        val parent = roomHistory.find { it.id == root } ?: Message(root, "", "", false)
+        show(room, parent, emptyList())
+    }
+
+    private fun show(room: Room, parent: Message?, messages: List<Message>) {
+        val client = slack ?: return
+        val key = Target(room.id, parent?.id)
+        viewRevision++
+        conversation?.cancel()
+        liveReload?.cancel()
+        mutable.update {
+            it.copy(room = room, thread = parent, messages = messages, draft = drafts[key].orEmpty(),
+                sending = key in sending, loading = true, error = null)
+        }
         conversation = scope.launch(jobs) {
-            try { loadRoom(client, room) } catch (e: SlackError) { problem(e) }
+            try { loadConversation(client, key) } catch (e: SlackError) { problem(e) }
         }
     }
 
-    private suspend fun loadRoom(client: Slack, room: Room) = historyLock.withLock {
-        if (screen.room?.id != room.id) return@withLock
+    /** Refresh the active view only. Several socket events during one fetch need
+     * just one more pass, since later messages may have missed its snapshot. */
+    fun refreshVisibleConversation() {
+        val client = slack ?: return
+        val key = target ?: return
+        if (!visible || clock() < pauseUntil) return
+        if (liveReload?.isActive == true) {
+            reloadAgain = true
+            return
+        }
+        liveReload = scope.launch(jobs) {
+            do {
+                reloadAgain = false
+                try {
+                    // New replies update a parent's reply_count without changing its ts.
+                    loadConversation(client, key, recent = true)
+                } catch (e: SlackError) {
+                    if (target == key) problem(e, automatic = true)
+                    return@launch
+                }
+                if (reloadAgain) delay(250)
+            } while (reloadAgain && visible && target == key && clock() >= pauseUntil)
+        }
+    }
+
+    private suspend fun loadConversation(
+        client: Slack, key: Target, recent: Boolean = false, revision: Long = viewRevision,
+    ) = historyLock.withLock {
+        // A poll or send can survive navigating away and back to the same target.
+        if (target != key || revision != viewRevision) return@withLock
         val previous = screen.messages
-        val rows = client.history(room.id, previous.lastOrNull()?.id)
+        val after = previous.lastOrNull()?.id
+        if (key.threadTs != null) {
+            val rows = client.replies(key.roomId, key.threadTs, after)
+            currentCoroutineContext().ensureActive()
+            if (target != key || revision != viewRevision) return@withLock
+            val replies = merge(previous, rows.filterNot { it.id == key.threadTs })
+            val root = rows.find { it.id == key.threadTs } ?: screen.thread ?: return@withLock
+            val parent = root.copy(replyCount = maxOf(root.replyCount, replies.size))
+            roomHistory = roomHistory.map { if (it.id == parent.id) parent else it }
+            mutable.update { it.copy(thread = parent, messages = replies, loading = false) }
+            // Reading replies must not acknowledge unrelated messages in the room.
+            return@withLock
+        }
+
+        val rows = client.history(key.roomId, if (recent) null else after)
         currentCoroutineContext().ensureActive()
-        if (screen.room?.id != room.id) return@withLock
-        val messages = (previous + rows).distinctBy { it.id }.takeLast(500)
+        if (target != key || revision != viewRevision) return@withLock
+        val room = screen.room ?: return@withLock
+        val messages = merge(previous, rows)
         mutable.update { it.copy(messages = messages, loading = false) }
         val newest = messages.lastOrNull()?.id ?: return@withLock
         if (!visible || newest == lastMarked[room.id]) return@withLock
         tracker?.read(room.id, newest)
         if (newest.toBigDecimal() > room.lastRead.toBigDecimal()) client.mark(room.id, newest)
+        currentCoroutineContext().ensureActive()
         lastMarked[room.id] = newest
         mutable.update { state ->
             state.copy(inbox = state.inbox?.let { list ->
@@ -231,43 +412,170 @@ internal class Controller(
         }
     }
 
+    private fun merge(previous: List<Message>, incoming: List<Message>): List<Message> {
+        if (incoming.isEmpty()) return previous
+        return (previous + incoming).associateBy(Message::id).values
+            .sortedBy { it.id.toBigDecimal() }.takeLast(500)
+    }
+
     fun back() {
+        val room = screen.room
+        if (room != null && screen.thread != null) {
+            show(room, null, roomHistory)
+            roomHistory = emptyList()
+        } else goToInbox()
+    }
+
+    private fun goToInbox() {
+        viewRevision++
         conversation?.cancel()
-        mutable.update { it.copy(room = null, messages = emptyList(), loading = false, draft = "", sending = false) }
+        liveReload?.cancel()
+        roomHistory = emptyList()
+        mutable.update {
+            it.copy(room = null, thread = null, messages = emptyList(), loading = false, draft = "", sending = false)
+        }
         monitor()
     }
 
     fun draft(text: String) {
-        val id = screen.room?.id ?: return
-        if (id in sending) return
-        drafts[id] = text
+        val key = target ?: return
+        if (key in sending) return
+        drafts[key] = text
         mutable.update { it.copy(draft = text) }
     }
 
     fun send() {
         val client = slack ?: return
-        val room = screen.room ?: return
+        val key = target ?: return
         val text = screen.draft
-        if (text.isBlank() || !sending.add(room.id)) return
+        if (text.isBlank() || !sending.add(key)) return
         mutable.update { it.copy(sending = true, error = null) }
         scope.launch(jobs) {
             try {
-                client.send(room.id, text)
+                client.send(key.roomId, text, key.threadTs)
                 currentCoroutineContext().ensureActive()
-                drafts.remove(room.id)
-                if (screen.room?.id == room.id) {
+                drafts.remove(key)
+                if (target == key) {
                     mutable.update { it.copy(draft = "") }
-                    loadRoom(client, room)
+                    loadConversation(client, key)
+                } else if (key.threadTs != null && target == Target(key.roomId)) {
+                    refreshVisibleConversation()
+                }
+            } catch (e: SlackError) {
+                problem(e, source = key)
+            } finally {
+                if (slack === client) {
+                    sending.remove(key)
+                    if (target == key) mutable.update { it.copy(sending = false) }
+                }
+            }
+        }
+    }
+
+    private fun displayStatus(value: ProfileStatus) {
+        expiration?.cancel()
+        mutable.update { it.copy(status = value) }
+        if (value.expiresAt > 0) expiration = scope.launch(jobs) {
+            delay(value.expiresAt * 1000 - clock())
+            if (screen.status == value) mutable.update { it.copy(status = ProfileStatus()) }
+        }
+    }
+
+    fun loadStatus() {
+        val profile = slack?.profile ?: return
+        if (profileRead?.isActive == true || screen.savingStatus) return
+        profileRead = scope.launch(jobs) {
+            try {
+                statusLock.withLock {
+                    val status = profile.get()
+                    currentCoroutineContext().ensureActive()
+                    displayStatus(status)
+                }
+            } catch (e: SlackError) {
+                // A workspace can restrict profiles independently of reading messages.
+                if (e.code == "invalid_auth" || e.code == "ratelimited") problem(e)
+            }
+        }
+    }
+
+    private fun watchScheduledStatus() {
+        scheduledStart?.cancel()
+        if (!visible) return
+        val upcoming = screen.scheduled ?: return
+        scheduledStart = scope.launch(jobs) {
+            delay(upcoming.startsAt * 1000 - clock())
+            deliverScheduledStatus() // Android's persisted job covers sleep and retries.
+        }
+    }
+
+    fun saveStatus(status: ProfileStatus, startsAt: Long) {
+        val profile = slack?.profile ?: return
+        if (screen.savingStatus) return
+        mutable.update { it.copy(savingStatus = true, error = null) }
+        scope.launch(jobs) {
+            try {
+                statusLock.withLock {
+                    status.validate()
+                    val now = clock() / 1000
+                    if (status.expiresAt != 0L && status.expiresAt <= maxOf(startsAt, now)) {
+                        throw SlackError("invalid_status")
+                    }
+                    if (startsAt > 0) {
+                        if (startsAt <= now || schedule == null) throw SlackError("schedule_failed")
+                        val next = ScheduledStatus(status, startsAt)
+                        schedule.replace(next)
+                        mutable.update { it.copy(scheduled = next) }
+                        watchScheduledStatus()
+                    } else {
+                        val updated = profile.set(status)
+                        currentCoroutineContext().ensureActive()
+                        displayStatus(updated)
+                    }
                 }
             } catch (e: SlackError) {
                 problem(e)
             } finally {
-                if (slack === client) {
-                    sending.remove(room.id)
-                    if (screen.room?.id == room.id) mutable.update { it.copy(sending = false) }
-                }
+                if (profile === slack?.profile) mutable.update { it.copy(savingStatus = false) }
             }
         }
+    }
+
+    fun cancelScheduledStatus() {
+        try {
+            schedule?.replace(null)
+            scheduledStart?.cancel()
+            mutable.update { it.copy(scheduled = null) }
+        } catch (_: SlackError) {
+            error("Couldn’t cancel the scheduled status.")
+        }
+    }
+
+    /** Returns true only if Android should retry. Never publish an expired or superseded status. */
+    suspend fun deliverScheduledStatus(): Boolean = statusLock.withLock {
+        val profile = slack?.profile ?: return@withLock false
+        val next = screen.scheduled ?: return@withLock false
+        val now = clock() / 1000
+        if (next.startsAt > now) return@withLock true
+        try {
+            if (next.status.expiresAt == 0L || next.status.expiresAt > now) {
+                val updated = profile.set(next.status)
+                currentCoroutineContext().ensureActive()
+                if (profile !== slack?.profile || screen.scheduled != next) return@withLock false
+                displayStatus(updated)
+            }
+        } catch (e: SlackError) {
+            if (profile !== slack?.profile || screen.scheduled != next) return@withLock false
+            if (e.code == "offline" || e.code == "ratelimited" || e.code.startsWith("http_5")) return@withLock true
+            problem(e)
+            if (slack == null) return@withLock false
+        }
+        try {
+            schedule?.replace(null)
+            mutable.update { it.copy(scheduled = null) }
+        } catch (_: SlackError) {
+            return@withLock true
+        }
+        false
     }
 
     fun setPresence(value: Presence) {

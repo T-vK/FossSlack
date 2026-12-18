@@ -28,10 +28,12 @@ private fun JsonObject.cursor() = obj("response_metadata")?.str("next_cursor").o
 private fun invalid(): Nothing = throw SlackError("invalid_response")
 
 /** One instance per authenticated workspace. No user or room data is persisted. */
-class SlackClient(
+internal class SlackClient(
     private val rpc: Rpc,
+    override val connection: PresenceConnection? = null,
     private val now: () -> Long = { System.nanoTime() / 1_000_000L },
 ) : Slack {
+    override val profile = Profile(rpc)
     private val accountLock = Mutex()
     private var identity: Account? = null
     private val refreshLock = Mutex()
@@ -42,8 +44,7 @@ class SlackClient(
     private var namesUntil = Long.MIN_VALUE
     private var roomsUntil = Long.MIN_VALUE
     private var presenceUntil = Long.MIN_VALUE
-    private var manualAway = false
-    private var active = false
+    private var status = PresenceStatus(Presence.AUTO, active = false)
     private var countsAvailable = true
     private var missingRooms = emptySet<String>()
     private val fallback = mutableMapOf<String, Room>()
@@ -81,13 +82,21 @@ class SlackClient(
                 else room.withActivity(info)
             }
         }
-        if (now() >= presenceUntil) {
-            val result = rpc.call("users.getPresence", emptyMap())
-            manualAway = result.flag("manual_away") == true
-            active = result.str("presence") == "active"
-            presenceUntil = now() + 30_000
-        }
-        Inbox(rooms, if (manualAway) Presence.AWAY else Presence.AUTO, active, contacts)
+        if (now() >= presenceUntil) readPresence()
+        Inbox(rooms, status.mode, status.active, contacts)
+    }
+
+    override suspend fun refreshPresence(): PresenceStatus = refreshLock.withLock { readPresence() }
+
+    // Both hello refreshes and regular polling share the same server-authoritative
+    // cache. A failed or cancelled refresh leaves it expired for the next poll.
+    private suspend fun readPresence(): PresenceStatus {
+        presenceUntil = Long.MIN_VALUE
+        val result = rpc.call("users.getPresence", emptyMap())
+        val mode = if (result.flag("manual_away") == true) Presence.AWAY else Presence.AUTO
+        status = PresenceStatus(mode, result.str("presence") == "active")
+        presenceUntil = now() + 30_000
+        return status
     }
 
     private suspend fun refreshNames(me: Account) {
@@ -258,36 +267,50 @@ class SlackClient(
         )
     }
 
-    override suspend fun history(roomId: String, after: String?): List<Message> {
+    override suspend fun history(roomId: String, after: String?): List<Message> =
+        readMessages(roomId, null, after)
+
+    override suspend fun replies(roomId: String, threadTs: String, after: String?): List<Message> =
+        readMessages(roomId, threadTs, after)
+
+    private suspend fun readMessages(roomId: String, threadTs: String?, after: String?): List<Message> {
         val args = channel(roomId) + ("limit" to "100")
         val since = after?.takeUnless { it == "0" }
         if (since != null && !slackTimestamp.matches(since)) throw SlackError("invalid_ts")
+        if (threadTs != null && !slackTimestamp.matches(threadTs)) throw SlackError("invalid_ts")
         val boundary = since?.toBigDecimal()
         val me = account().userId
         val messages = linkedMapOf<String, Message>()
         val visited = mutableSetOf<String>()
+        val method = if (threadTs == null) "conversations.history" else "conversations.replies"
         var params = if (since != null) args + ("oldest" to since) else args
+        if (threadTs != null) params += "ts" to threadTs
         var pages = 0
         do {
-            val page = rpc.call("conversations.history", params)
+            val page = rpc.call(method, params)
             val rows = page.objects("messages") ?: invalid()
             for (row in rows) {
                 val ts = row.str("ts")
                 if (!slackTimestamp.matches(ts) || row.flag("hidden") == true || row.str("subtype") == "message_deleted") continue
-                if (boundary != null && ts.toBigDecimal() <= boundary) continue
+                // replies may repeat the parent on every page, even with an oldest boundary.
+                if (boundary != null && ts != threadTs && ts.toBigDecimal() <= boundary) continue
+                if (threadTs != null && row.str("thread_ts").ifBlank { threadTs } != threadTs) continue
                 messages.getOrPut(ts) { message(row, ts, me) }
             }
-            // Initial room view and catch-up are both bounded, even after long offline periods.
-            if (since == null || ++pages >= 5) break
+            // Room history starts with the latest page. Threads are oldest first;
+            // continue on the next poll if a very long thread exceeds the budget.
+            if ((since == null && threadTs == null) || ++pages >= 5) break
             val cursor = page.cursor()
-            val oldest = rows.lastOrNull()?.str("ts")
+            val edge = rows.lastOrNull()?.str("ts")
             params = when {
                 cursor.isNotEmpty() -> params + ("cursor" to cursor)
-                page.flag("has_more") == true && oldest != null && slackTimestamp.matches(oldest) ->
-                    (params - "cursor") + ("latest" to oldest)
+                page.flag("has_more") == true && edge != null && slackTimestamp.matches(edge) -> {
+                    val key = if (threadTs == null) "latest" else "oldest"
+                    (params - "cursor") + (key to edge)
+                }
                 else -> break
             }
-            if (!visited.add(cursor.ifEmpty { oldest.orEmpty() })) invalid()
+            if (!visited.add(cursor.ifEmpty { edge.orEmpty() })) invalid()
         } while (true)
         return messages.values.sortedBy { it.id.toBigDecimal() }
     }
@@ -296,12 +319,18 @@ class SlackClient(
         val user = row.str("user")
         val author = names[user] ?: row.str("username").ifBlank { row.obj("bot_profile")?.str("name").orEmpty() }
             .ifBlank { user }.ifBlank { "Slack" }
-        val raw = row.str("text").ifBlank {
+        val rich = slackMarkup(row, me, names, directory)
+        val images = slackImages(row)
+        val text = rich.text.ifBlank {
             row.objects("files")?.joinToString { it.str("name") }.orEmpty()
         }.ifBlank { row.objects("attachments")?.firstOrNull()?.str("fallback").orEmpty() }
-            .ifBlank { "[Attachment]" }
-        val (body, mentioned) = renderSlack(raw, me, names, directory)
-        return Message(ts, author, body, user == me, mentioned)
+            .ifBlank { if (images.isEmpty()) "[Attachment]" else "" }
+        return Message(
+            id = ts, author = author, text = text, mine = user == me, mentionsMe = rich.mentionsMe,
+            replyCount = row.count("reply_count") ?: 0,
+            threadTs = row.str("thread_ts").takeIf(slackTimestamp::matches),
+            images = images, markup = rich.takeIf { it.text.isNotBlank() },
+        )
     }
 
     private fun channel(id: String): Map<String, String> {
@@ -309,12 +338,14 @@ class SlackClient(
         return mapOf("channel" to id)
     }
 
-    override suspend fun send(roomId: String, text: String) {
+    override suspend fun send(roomId: String, text: String, threadTs: String?) {
         if (text.isBlank()) throw SlackError("no_text")
+        if (threadTs != null && !slackTimestamp.matches(threadTs)) throw SlackError("invalid_ts")
         val escaped = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-        rpc.call("chat.postMessage", channel(roomId) + mapOf(
+        val args = channel(roomId) + mapOf(
             "text" to escaped, "unfurl_links" to "false", "unfurl_media" to "false",
-        ))
+        )
+        rpc.call("chat.postMessage", if (threadTs == null) args else args + ("thread_ts" to threadTs))
     }
 
     override suspend fun mark(roomId: String, timestamp: String) {
@@ -327,37 +358,4 @@ class SlackClient(
         rpc.call("users.setPresence", mapOf("presence" to mode))
         presenceUntil = Long.MIN_VALUE
     }
-}
-
-private val slackEntity = Regex("<([^|<>]+)(?:\\|([^<>]*))?>")
-
-/** Decode Slack entity markup exactly once. Escaped user input must never become a mention. */
-internal fun renderSlack(
-    text: String,
-    me: String,
-    users: Map<String, String>,
-    rooms: Map<String, Room>,
-): Pair<String, Boolean> {
-    var mentioned = false
-    val body = slackEntity.replace(text) { match ->
-        val key = match.groupValues[1]
-        val label = match.groupValues[2]
-        val id = key.drop(1)
-        when {
-            key.startsWith('@') -> {
-                if (id == me) mentioned = true
-                "@" + (users[id] ?: label.ifBlank { id })
-            }
-            key.startsWith('#') -> "#" + (rooms[id]?.title ?: label.ifBlank { id })
-            key == "!here" || key == "!channel" || key == "!everyone" -> {
-                mentioned = true
-                "@$id"
-            }
-            key.startsWith("!date^") || key.startsWith("!subteam^") -> label.ifBlank { id }
-            key.startsWith("https://") || key.startsWith("http://") || key.startsWith("mailto:") ->
-                label.ifBlank { key.removePrefix("mailto:") }
-            else -> match.value
-        }
-    }
-    return body.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&") to mentioned
 }

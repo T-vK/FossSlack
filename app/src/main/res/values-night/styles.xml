@@ -1,0 +1,4 @@
+<resources>
+    <color name="launch_background">#0F191B</color>
+    <bool name="light_status_bar">false</bool>
+</resources>

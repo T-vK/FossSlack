@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="login_intro">Indiquez les informations que FossSlack doit remplir pour vous sur Slack. Laissez les champs vides pour vous connecter sur le site de Slack.</string>
+    <string name="login_email">E-mail (facultatif)</string>
+    <string name="login_email_invalid">Saisissez une adresse e-mail valide.</string>
+    <string name="login_password">Mot de passe (facultatif)</string>
+    <string name="login_saved_password">Mot de passe enregistré</string>
+    <string name="login_skip_password">Ignorer le mot de passe enregistré</string>
+    <string name="login_replace_hint">Saisissez un nouveau mot de passe ou appuyez sur × pour continuer sans celui qui est enregistré.</string>
+    <string name="login_save_details">Enregistrer cet espace de travail et cette adresse e-mail sur ce téléphone une fois la connexion établie.</string>
+    <string name="login_save_password">Enregistrer cet espace de travail, cette adresse e-mail et ce mot de passe sur ce téléphone une fois la connexion établie.</string>
+    <string name="login_switch_account">Changer de compte</string>
+    <string name="login_saved_accounts">Comptes enregistrés</string>
+    <string name="login_other">Utiliser un autre compte</string>
+    <string name="login_forget">Supprimer</string>
+    <string name="login_forget_description">Supprimer %1$s sur %2$s</string>
+    <string name="login_forget_title">Supprimer ce compte enregistré ?</string>
+    <string name="login_forget_explain">Supprimer les identifiants de %1$s sur %2$s de ce téléphone ? Votre compte Slack sera conservé.</string>
+    <string name="login_forget_all">Supprimer tous les comptes enregistrés</string>
+    <string name="login_confirm_forget_all">Supprimer tous les identifiants enregistrés sur ce téléphone ? Vos comptes Slack seront conservés.</string>
+    <string name="login_save_failed">Vous êtes connecté, mais FossSlack n’a pas pu enregistrer vos identifiants.</string>
+    <string name="login_accounts_unavailable">FossSlack n’a pas pu lire vos identifiants enregistrés. Vous pouvez les saisir à nouveau.</string>
+    <string name="login_fill_help">Si Slack demande un code ou une vérification, terminez cette étape sur la page de Slack.</string>
+</resources>

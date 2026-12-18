@@ -7,11 +7,19 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.SystemClock
+import android.view.View
+import android.widget.DatePicker
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.espresso.Espresso.onView
+import androidx.test.espresso.UiController
+import androidx.test.espresso.ViewAction
+import androidx.test.espresso.action.ViewActions.click
+import androidx.test.espresso.matcher.ViewMatchers.isAssignableFrom
+import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.serialization.json.*
@@ -19,6 +27,9 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
@@ -40,6 +51,170 @@ class JourneyTest {
     private fun alert(room: String) = manager.activeNotifications.firstOrNull {
         it.tag == room && it.id == ALERT_ID
     }?.notification
+
+    @Test fun archiveFollowsSlackAndRemembersLocalChangesAcrossAReopenedSession() {
+        val controller = app.controller
+        val store = SessionStore(app)
+        check(controller.state.value.account == null && store.load() == null)
+        val fixture = WorkspaceRpc()
+        val rpc = Rpc { method, args ->
+            if (method == "users.prefs.get") Json.parseToJsonElement("""{"prefs":{
+                "muted_channels":"$DM","all_notifications_prefs":{"channels":{
+                    "$CHANNEL":{"mobile":"mentions_dms"}
+                }}
+            }}""").jsonObject else fixture.call(method, args)
+        }
+        fun restore() = instrumentation.runOnMainSync {
+            controller.restore(SlackClient(rpc, notificationPrefs = SlackNotificationPrefs(rpc)))
+        }
+        fun choose(mode: String) {
+            ui.onNodeWithTag("room-notifications").performClick()
+            ui.onNodeWithTag("room-notify-$mode").performScrollTo().performClick()
+            ui.onNodeWithTag("back").performClick()
+        }
+        try {
+            restore()
+            ActivityScenario.launch(MainActivity::class.java).use {
+                ui.onNodeWithTag("archive").assertTextContains("2")
+                ui.onNodeWithTag("room-$DM").assertDoesNotExist()
+                ui.onNodeWithTag("room-$CHANNEL").assertExists()
+                ui.onNodeWithTag("unread").performClick()
+                ui.onNodeWithTag("room-$CHANNEL").assertDoesNotExist()
+                ui.runOnIdle { fixture.receive(); controller.refresh() }
+                ui.onNodeWithTag("room-$CHANNEL").performClick()
+                choose("muted")
+                ui.onNodeWithTag("home").performClick()
+                ui.onNodeWithTag("room-$CHANNEL").assertDoesNotExist()
+                ui.runOnIdle {
+                    val self = controller.state.value.account!!
+                    assertEquals(NotifyMode.MUTED, store.roomPreference(self, CHANNEL).mode)
+                    assertNull(store.roomPreference(self.copy(userId = "U3"), CHANNEL).mode)
+                    assertNull(store.roomPreference(self.copy(teamId = "T3"), CHANNEL).mode)
+                }
+            }
+            restore()
+            ActivityScenario.launch(MainActivity::class.java).use {
+                ui.onNodeWithTag("room-$CHANNEL").assertDoesNotExist()
+                ui.onNodeWithTag("archive").performClick()
+                ui.onNodeWithTag("room-$DM").assertExists()
+                ui.onNodeWithTag("room-$CHANNEL").performClick()
+                choose("slack")
+                ui.onNodeWithTag("archive-search").assertExists()
+                ui.onNodeWithTag("back").performClick()
+                ui.onNodeWithTag("room-$CHANNEL").assertExists()
+                ui.onNodeWithTag("room-$DM").assertDoesNotExist()
+                ui.runOnIdle { assertNull(store.roomPreference(controller.state.value.account!!, CHANNEL).mode) }
+            }
+        } finally {
+            instrumentation.runOnMainSync { controller.logout() }
+        }
+    }
+
+    @Test fun editWorkspaceStatusThenScheduleAndCancelAnAllDayPreset() {
+        val controller = app.controller
+        val store = SessionStore(app)
+        check(controller.state.value.let { it.account == null && !it.checkingLogin } &&
+            store.load() == null && store.scheduled() == null
+        ) { "Use a clean debug installation for the offline journey" }
+        val fixture = WorkspaceRpc()
+        val writes = mutableListOf<JsonObject>()
+        val rpc = Rpc { method, args ->
+            when (method) {
+                "team.prefs.get" -> Json.parseToJsonElement("""{"ok":true,"prefs":{
+                    "uses_customized_custom_status_presets":true,
+                    "custom_status_presets":[
+                        [":team-cocoa:","Heiße Schokolade","Heiße Schokolade","30_minutes"],
+                        [":christmas_tree:","Weihnachtsfeier","Weihnachtsfeier","all_day"],
+                        [":ski:","Winterurlaub","Winterurlaub","no_expiration"]
+                    ]
+                }}""").jsonObject
+                "users.profile.get", "users.profile.set" -> {
+                    if (method == "users.profile.set") {
+                        assertEquals(setOf("profile"), args.keys)
+                        writes.add(Json.parseToJsonElement(args.getValue("profile")).jsonObject)
+                    }
+                    buildJsonObject { put("ok", true); put("profile", writes.lastOrNull() ?: buildJsonObject {}) }
+                }
+                else -> fixture.call(method, args)
+            }
+        }
+        fun openEditor() {
+            ui.onNodeWithTag("profile").performClick()
+            ui.onNodeWithTag("edit-status").performScrollTo().performClick()
+        }
+        try {
+            // Provision the real scheduling encryption key without connecting to Slack.
+            store.save(Session("xoxc-localfixture", "T1", "d=fixture"))
+            instrumentation.runOnMainSync { controller.restore(SlackClient(rpc)) }
+            ActivityScenario.launch(MainActivity::class.java).use {
+                openEditor()
+                ui.waitUntil(10_000) { controller.state.value.statusPresets.size == 3 }
+                for (fallback in listOf("calendar", "headphones", "sandwich", "house")) {
+                    ui.onNodeWithTag("preset-$fallback").assertDoesNotExist()
+                }
+                ui.onNodeWithTag("workspace-preset-0").performScrollTo()
+                    .assertTextContains("Heiße Schokolade").performClick()
+                ui.onNodeWithTag("clear-after").performScrollTo().assertIsSelected()
+                ui.onNodeWithTag("duration").performScrollTo().assertTextContains("30")
+                ui.onNodeWithTag("duration-unit").assertTextContains(app.getString(R.string.status_minutes))
+                val edited = "Heiße Schokolade mit dem Team"
+                ui.onNodeWithTag("status-text").performScrollTo().assertTextContains("Heiße Schokolade")
+                    .performTextReplacement(edited)
+                val before = Instant.now().epochSecond
+                ui.onNodeWithTag("save-status").assertIsEnabled().performClick()
+                val saved = ui.runOnIdle {
+                    val payload = writes.single()
+                    assertEquals(edited, payload.getValue("status_text").jsonPrimitive.content)
+                    assertEquals(":team-cocoa:", payload.getValue("status_emoji").jsonPrimitive.content)
+                    val expiration = payload.getValue("status_expiration").jsonPrimitive.long
+                    assertTrue(expiration - 1800 in before..Instant.now().epochSecond)
+                    ProfileStatus(edited, ":team-cocoa:", expiration)
+                }
+                assertEquals(saved, controller.state.value.status)
+
+                openEditor()
+                ui.onNodeWithTag("clear-at").performScrollTo().assertIsSelected()
+                ui.onNodeWithTag("workspace-preset-2").performScrollTo()
+                    .assertTextContains("Winterurlaub").performClick()
+                ui.onNodeWithTag("clear-never").performScrollTo().assertIsSelected()
+                ui.onNodeWithTag("workspace-preset-1").performScrollTo()
+                    .assertTextContains("Weihnachtsfeier").performClick()
+                ui.onNodeWithTag("clear-all_day").performScrollTo().assertIsSelected()
+                ui.onNodeWithTag("start-later").performScrollTo().performClick()
+                val zone = ZoneId.systemDefault()
+                val day = LocalDate.now(zone).plusDays(2)
+                ui.onNodeWithTag("start-date").performScrollTo().performClick()
+                ui.waitForIdle()
+                onView(isAssignableFrom(DatePicker::class.java)).perform(object : ViewAction {
+                    override fun getDescription() = "Select the future start date"
+                    override fun getConstraints() = isAssignableFrom(DatePicker::class.java)
+                    override fun perform(controller: UiController, view: View) {
+                        (view as DatePicker).updateDate(day.year, day.monthValue - 1, day.dayOfMonth)
+                        controller.loopMainThreadUntilIdle()
+                    }
+                })
+                onView(withId(android.R.id.button1)).perform(click())
+                ui.onNodeWithTag("save-status").assertIsEnabled().performClick()
+                val scheduled = ui.runOnIdle { requireNotNull(controller.state.value.scheduled) }
+                assertEquals(day, Instant.ofEpochSecond(scheduled.startsAt).atZone(zone).toLocalDate())
+                val midnight = day.plusDays(1).atStartOfDay(zone).toEpochSecond()
+                assertEquals(ProfileStatus("Weihnachtsfeier", ":christmas_tree:", midnight), scheduled.status)
+                assertEquals(scheduled, store.scheduled())
+
+                openEditor()
+                ui.onNodeWithTag("cancel-scheduled").performScrollTo().performClick()
+                ui.onNodeWithTag("cancel-scheduled").assertDoesNotExist()
+                assertNull(store.scheduled())
+                ui.runOnIdle {
+                    assertNull(controller.state.value.scheduled)
+                    assertEquals(saved, controller.state.value.status)
+                    assertEquals(1, writes.size)
+                }
+            }
+        } finally {
+            instrumentation.runOnMainSync { controller.logout() }
+        }
+    }
 
     @Test fun readReplyChangePresenceReceiveBackgroundAlertAndSignOut() {
         val fixture = WorkspaceRpc()
@@ -73,14 +248,19 @@ class JourneyTest {
                 }
                 ui.onNodeWithText("Yes & tomorrow").assertIsDisplayed()
                 ui.onNodeWithTag("back").performClick()
+                ui.onNodeWithTag("profile").performClick()
+                ui.onNodeWithTag("profile-presence-auto").performScrollTo().assertIsSelected()
+                ui.onNodeWithTag("profile-presence-active").assertIsNotSelected().performClick().assertIsSelected()
+                ui.waitUntil(10_000) { controller.state.value.keepActive && listener() != null }
+                ui.onNodeWithTag("profile-presence-away").performClick().assertIsSelected()
+                ui.onNodeWithTag("profile-presence-auto").performClick().assertIsSelected()
+                ui.waitUntil(10_000) { !controller.state.value.keepActive && listener() == null }
+                ui.runOnIdle { assertEquals(listOf("auto", "away", "auto"), fixture.changes) }
+                ui.onNodeWithTag("dismiss-profile").performScrollTo().performClick()
+
                 ui.onNodeWithTag("more").performClick()
                 ui.onNodeWithTag("account").performClick()
-                ui.onNodeWithTag("presence-auto").performScrollTo().assertIsSelected()
-                ui.onNodeWithTag("presence-active").assertIsNotSelected()
-                ui.onNodeWithTag("presence-away").performClick().assertIsSelected()
-                ui.onNodeWithTag("presence-auto").performClick().assertIsSelected()
-                ui.runOnIdle { assertEquals(listOf("away", "auto"), fixture.changes) }
-
+                ui.onNodeWithText(app.getString(R.string.ws_availability)).assertDoesNotExist()
                 ui.onNodeWithTag("alerts").performScrollTo().assertIsOff().performClick()
                 ui.waitUntil(10_000) { listener() != null }
                 ui.onNodeWithTag("alerts").assertIsOn()
@@ -129,7 +309,7 @@ class JourneyTest {
         } finally {
             instrumentation.runOnMainSync {
                 app.stopService(Intent(app, AlertService::class.java))
-                if (controller.state.value.alerts) controller.disableAlerts()
+                if (controller.state.value.needsService) controller.stopBackground()
                 controller.restore(null)
                 manager.cancel(DM, ALERT_ID)
                 manager.cancel(CHANNEL, ALERT_ID)

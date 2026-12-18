@@ -25,9 +25,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -35,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import java.text.Collator
 
 @Composable
 internal fun Workspace(
@@ -48,6 +52,31 @@ internal fun Workspace(
     var searching by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val colors = MaterialTheme.colorScheme
+    if (tab == ChatTab.ARCHIVE) {
+        // Carry over a Home search but keep subsequent edits scoped to the archive.
+        var archiveQuery by rememberSaveable { mutableStateOf(query) }
+        fun leave() {
+            focus.clearFocus()
+            tab = ChatTab.HOME
+        }
+        BackHandler {
+            if (archiveQuery.isEmpty()) leave()
+            else {
+                archiveQuery = ""
+                focus.clearFocus()
+            }
+        }
+        Column(Modifier.fillMaxSize().background(colors.surface)) {
+            Bar(stringResource(R.string.ws_archive), ::leave, actions::refresh)
+            SearchBox(
+                archiveQuery, stringResource(R.string.ws_search), "archive-search",
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp), interaction = actions::userInteraction,
+            ) { archiveQuery = it }
+            Spacer(Modifier.height(8.dp))
+            ChatList(state, actions, tab, archiveQuery)
+        }
+        return
+    }
     val collapsed = searching || query.isNotEmpty()
     fun chooseOption(action: () -> Unit) {
         actions.userInteraction()
@@ -66,7 +95,7 @@ internal fun Workspace(
         ) {
             Box(
                 Modifier.clip(RoundedCornerShape(8.dp)).testTag("profile")
-                    .clickable(onClickLabel = "Profile and availability") {
+                    .clickable(onClickLabel = stringResource(R.string.ws_profile)) {
                         focus.clearFocus()
                         profile = true
                     },
@@ -75,29 +104,38 @@ internal fun Workspace(
             }
             Spacer(Modifier.width(10.dp))
             SearchBox(
-                query, "Search", "search", Modifier.weight(1f),
+                query, stringResource(R.string.ws_search), "search", Modifier.weight(1f),
                 interaction = actions::userInteraction, onFocus = { searching = it },
             ) { query = it }
             Box {
-                Tool("more", "More options", Icons.Rounded.MoreVert) {
+                Tool("more", stringResource(R.string.ws_more), Icons.Rounded.MoreVert) {
                     focus.clearFocus()
                     overflow = true
                 }
                 DropdownMenu(expanded = overflow, onDismissRequest = { overflow = false }) {
                     DropdownMenuItem(
-                        text = { Text("New message") }, leadingIcon = { Icon(Icons.Rounded.Edit, null) },
+                        text = { Text(stringResource(R.string.ws_new_message)) },
+                        leadingIcon = { Icon(Icons.Rounded.Edit, null) },
                         onClick = { chooseOption(compose) },
                         modifier = Modifier.testTag("new-dm-menu"),
                     )
                     DropdownMenuItem(
-                        text = { Text("Refresh") }, leadingIcon = { Icon(Icons.Rounded.Refresh, null) },
+                        text = { Text(stringResource(R.string.ws_refresh)) },
+                        leadingIcon = { Icon(Icons.Rounded.Refresh, null) },
                         onClick = { chooseOption(actions::refresh) },
                         enabled = !state.refreshing,
                         modifier = Modifier.testTag("refresh"),
                     )
                     HorizontalDivider()
                     DropdownMenuItem(
-                        text = { Text("Account and alerts") }, leadingIcon = { Icon(Icons.Rounded.Settings, null) },
+                        text = { Text(stringResource(R.string.login_switch_account)) },
+                        leadingIcon = { Icon(Icons.Rounded.SwitchAccount, null) },
+                        onClick = { chooseOption(actions::login) },
+                        modifier = Modifier.testTag("switch-account"),
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.ws_account)) },
+                        leadingIcon = { Icon(Icons.Rounded.Settings, null) },
                         onClick = { chooseOption(preferences) },
                         modifier = Modifier.testTag("account"),
                     )
@@ -105,7 +143,12 @@ internal fun Workspace(
             }
         }
         HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
-        Box(Modifier.weight(1f)) { ChatList(state, actions, tab, query, compose) }
+        Box(Modifier.weight(1f)) {
+            ChatList(state, actions, tab, query, compose, openArchive = {
+                focus.clearFocus()
+                tab = ChatTab.ARCHIVE
+            })
+        }
         HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
         ChatNavigation(state.inbox?.rooms.orEmpty(), tab) {
             focus.clearFocus()
@@ -117,52 +160,53 @@ internal fun Workspace(
     }
 }
 
+@Composable
 private fun statusLabel(state: Screen): String {
     val current = state.status ?: ProfileStatus()
-    return current.text.ifBlank {
-        when {
-            current.emoji.isNotBlank() -> "Edit status"
-            state.scheduled != null -> "Status scheduled"
-            else -> "Set a status"
-        }
-    }
+    if (current.text.isNotBlank()) return current.text
+    return stringResource(when {
+        current.emoji.isNotBlank() -> R.string.ws_edit_status
+        state.scheduled != null -> R.string.ws_status_scheduled
+        else -> R.string.ws_set_status
+    })
 }
 
-private fun availability(active: Boolean?) = when (active) {
-    true -> "Active"
-    false -> "Away"
-    null -> "Checking availability"
-}
+@Composable
+private fun availability(active: Boolean?) = stringResource(when (active) {
+    true -> R.string.ws_active
+    false -> R.string.ws_away
+    null -> R.string.ws_checking_availability
+})
 
 // Slack reports actual availability separately from the mode selected on this device.
 private val Screen.presenceMode get() = if (keepActive) Presence.ACTIVE else inbox?.presence
 
 @Composable
-private fun AvailabilityPicker(selected: Presence, tag: String, select: (Presence) -> Unit) {
+private fun AvailabilityPicker(selected: Presence, select: (Presence) -> Unit) {
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Availability", style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(R.string.ws_availability), style = MaterialTheme.typography.titleMedium)
         Row(
-            Modifier.fillMaxWidth().testTag(tag).selectableGroup()
+            Modifier.fillMaxWidth().testTag("profile-presence").selectableGroup()
                 .background(colors.surfaceVariant, RoundedCornerShape(15.dp)).padding(4.dp),
         ) {
             for (mode in listOf(Presence.ACTIVE, Presence.AWAY, Presence.AUTO)) {
                 val chosen = mode == selected
                 val label = when (mode) {
-                    Presence.ACTIVE -> "Active"
-                    Presence.AWAY -> "Away"
-                    Presence.AUTO -> "Auto"
+                    Presence.ACTIVE -> R.string.ws_active
+                    Presence.AWAY -> R.string.ws_away
+                    Presence.AUTO -> R.string.ws_auto
                 }
                 Box(
                     Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
                         .background(if (chosen) colors.primary else colors.surfaceVariant)
-                        .testTag("$tag-${mode.name.lowercase()}")
+                        .testTag("profile-presence-${mode.name.lowercase()}")
                         .selectable(chosen, role = Role.RadioButton, onClick = { if (!chosen) select(mode) })
                         .heightIn(min = 48.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        label, style = MaterialTheme.typography.labelLarge,
+                        stringResource(label), style = MaterialTheme.typography.labelLarge,
                         color = if (chosen) colors.onPrimary else colors.onSurfaceVariant,
                         fontWeight = if (chosen) FontWeight.Bold else FontWeight.Medium,
                     )
@@ -170,8 +214,7 @@ private fun AvailabilityPicker(selected: Presence, tag: String, select: (Presenc
             }
         }
         Text(
-            "Auto lets Slack set your availability. Active sends periodic activity even in the background. " +
-                "It requires a persistent notification and can use more battery. Slack controls the availability dot.",
+            stringResource(R.string.ws_availability_hint),
             color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
         )
     }
@@ -179,33 +222,44 @@ private fun AvailabilityPicker(selected: Presence, tag: String, select: (Presenc
 
 @Composable
 private fun ProfileAvatar(account: Account, state: Screen, showStatus: Boolean = false) {
-    val colors = MaterialTheme.colorScheme
-    val active = state.available
-    val emoji = state.status?.emoji.orEmpty().takeIf { showStatus && it.isNotBlank() }
+    MemberAvatar(
+        name = account.user, avatarUrl = state.inbox?.avatarUrl, active = state.available,
+        emoji = if (showStatus) state.status?.emoji.orEmpty() else "",
+        tag = if (showStatus) "profile" else "profile-menu", checking = state.available == null,
+    )
+}
+
+@Composable
+internal fun MemberAvatar(
+    name: String, avatarUrl: String?, emoji: String, active: Boolean?, tag: String, checking: Boolean = false,
+) {
+    // Sharing the outer circle keeps both centers level at fractional screen densities.
+    val charcoal = Color(0xff4d4e50)
+    val badge = Modifier.size(20.dp).background(charcoal, CircleShape)
     Box(Modifier.size(50.dp), contentAlignment = Alignment.Center) {
-        Avatar(
-            account.user, Modifier.size(44.dp).testTag("profile-photo"), state.inbox?.avatarUrl,
-            showInitials = emoji == null,
-        )
-        if (emoji != null) {
+        Avatar(name, Modifier.size(46.dp).testTag("$tag-photo"), avatarUrl)
+        if (emoji.isNotBlank()) {
             Box(
-                Modifier.size(28.dp).background(colors.surface, CircleShape).testTag("profile-status"),
+                badge.align(Alignment.BottomStart).testTag("$tag-status"),
                 contentAlignment = Alignment.Center,
             ) { StatusEmoji(emoji, onAvatar = true) }
         }
-        Box(
-            Modifier.align(Alignment.BottomEnd).size(16.dp).background(colors.surface, CircleShape)
-                .padding(2.dp).background(
-                    when (active) {
-                        true -> colors.primary
-                        false -> colors.outline
-                        null -> colors.surfaceVariant
-                    }, CircleShape,
-                )
-                .semantics { contentDescription = availability(active) },
-        ) {
-            if (active == null) Icon(Icons.Rounded.MoreHoriz, null, Modifier.fillMaxSize(), tint = colors.onSurfaceVariant)
-            if (active == false) Spacer(Modifier.fillMaxSize().padding(3.dp).background(colors.surface, CircleShape))
+        if (active != null || checking) {
+            val label = availability(active)
+            Box(
+                badge.align(Alignment.BottomEnd).testTag("$tag-availability").semantics { contentDescription = label },
+                contentAlignment = Alignment.Center,
+            ) {
+                val color = when (active) {
+                    true -> Color(0xff56e3ac)
+                    false -> Color(0xffd5d9dc)
+                    null -> charcoal
+                }
+                Box(Modifier.size(15.dp).background(color, CircleShape).testTag("$tag-dot")) {
+                    if (active == null) Icon(Icons.Rounded.MoreHoriz, null, Modifier.fillMaxSize(), tint = Color.White)
+                    if (active == false) Spacer(Modifier.fillMaxSize().padding(3.dp).background(charcoal, CircleShape))
+                }
+            }
         }
     }
 }
@@ -229,11 +283,11 @@ private fun ProfileMenu(
                 Column(Modifier.weight(1f)) {
                     Text(account.user, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                     Text(
-                        "${account.team} · ${availability(state.available)}",
+                        stringResource(R.string.ws_team_availability, account.team, availability(state.available)),
                         color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
                     )
                 }
-                Tool("dismiss-profile", "Close profile", Icons.Rounded.Close) {
+                Tool("dismiss-profile", stringResource(R.string.ws_close_profile), Icons.Rounded.Close) {
                     actions.userInteraction()
                     dismiss()
                 }
@@ -253,11 +307,11 @@ private fun ProfileMenu(
                 Column(Modifier.weight(1f)) {
                     Text(statusLabel(state), style = MaterialTheme.typography.titleMedium)
                     Text(
-                        when {
-                            state.scheduled != null -> "Manage scheduled status"
-                            state.status?.text.isNullOrBlank() -> "Choose an emoji and a clear time"
-                            else -> "Edit status"
-                        },
+                        stringResource(when {
+                            state.scheduled != null -> R.string.ws_manage_status
+                            state.status?.text.isNullOrBlank() -> R.string.ws_choose_emoji
+                            else -> R.string.ws_edit_status
+                        }),
                         style = MaterialTheme.typography.bodyMedium, color = colors.primary,
                     )
                 }
@@ -265,7 +319,7 @@ private fun ProfileMenu(
             }
             state.presenceMode?.let { mode ->
                 HorizontalDivider(Modifier.padding(horizontal = 12.dp))
-                AvailabilityPicker(mode, "profile-presence") {
+                AvailabilityPicker(mode) {
                     actions.userInteraction()
                     actions.setPresence(it)
                 }
@@ -309,7 +363,7 @@ private fun SearchBox(
                 if (query.isEmpty()) Text(placeholder, color = colors.onSurfaceVariant, maxLines = 1)
                 inner()
             }
-            if (query.isNotEmpty()) Tool("clear", "Clear search", Icons.Rounded.Close) {
+            if (query.isNotEmpty()) Tool("clear", stringResource(R.string.ws_clear_search), Icons.Rounded.Close) {
                 change("")
                 focus.clearFocus()
             }
@@ -323,21 +377,23 @@ internal fun ContactPicker(
     back: () -> Unit, select: (Contact) -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
-    val people = remember(account, contacts) {
+    val locale = LocalContext.current.resources.configuration.locales[0]
+    val people = remember(account, contacts, locale) {
         val me = contacts.firstOrNull { it.id == account.userId } ?: Contact(account.userId, account.user)
-        listOf(me) + contacts.filterNot { it.id == me.id }.sortedBy { it.name.lowercase() }
+        val names = Collator.getInstance(locale).apply { strength = Collator.SECONDARY }
+        listOf(me) + contacts.filterNot { it.id == me.id }.sortedWith { a, b -> names.compare(a.name, b.name) }
     }
     val matches = remember(people, query) {
         val term = query.trim().trimStart('@')
         people.filter { it.name.contains(term, ignoreCase = true) || it.id.contains(term, ignoreCase = true) }
     }
     Column(Modifier.fillMaxSize()) {
-        Bar("New direct message", back)
+        Bar(stringResource(R.string.ws_new_dm), back)
         SearchBox(
-            query, "Search people", "people-search", Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            query, stringResource(R.string.ws_search_people), "people-search", Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             interaction = interaction,
         ) { query = it }
-        if (matches.isEmpty()) Empty("No matching people")
+        if (matches.isEmpty()) Empty(stringResource(R.string.ws_no_people))
         else key(query) {
             LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 itemsIndexed(matches, key = { _, person -> person.id }) { _, person ->
@@ -356,7 +412,10 @@ internal fun ContactPicker(
                                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                             )
                             if (person.id == account.userId) {
-                                Text("You", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                                Text(
+                                    stringResource(R.string.ws_you), style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
                             }
                         }
                     }
@@ -388,7 +447,7 @@ internal fun Preferences(
 ) {
     var confirm by remember { mutableStateOf(false) }
     Column {
-        Bar("Account and alerts", back)
+        Bar(stringResource(R.string.ws_account), back)
         Column(
             Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
@@ -401,16 +460,12 @@ internal fun Preferences(
                 }
             }
             ThemePicker(appearance)
+            LanguagePicker()
             Surface(shape = RoundedCornerShape(20.dp)) {
                 Column {
-                    state.presenceMode?.let { mode ->
-                        AvailabilityPicker(mode, "presence", actions::setPresence)
-                        HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                    }
                     Setting(
-                        "Background alerts",
-                        "Check for direct messages and mentions in the background. " +
-                            "A persistent notification shows when checks are running.",
+                        stringResource(R.string.ws_background_alerts),
+                        stringResource(R.string.ws_background_hint),
                         state.alerts, "alerts", actions::alerts,
                     )
                     RealTimeSettings(state, actions)
@@ -419,18 +474,18 @@ internal fun Preferences(
             TextButton(
                 onClick = { confirm = true }, modifier = Modifier.testTag("logout"),
                 colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-            ) { Text("Sign out") }
+            ) { Text(stringResource(R.string.ws_sign_out)) }
         }
     }
     if (confirm) AlertDialog(
         onDismissRequest = { confirm = false },
-        title = { Text("Sign out of ${account.team}?") },
-        text = { Text("FossSlack will stop checking for messages on this device.") },
+        title = { Text(stringResource(R.string.ws_sign_out_question, account.team)) },
+        text = { Text(stringResource(R.string.ws_sign_out_effect)) },
         confirmButton = {
             TextButton(onClick = { confirm = false; actions.logout() }, modifier = Modifier.testTag("confirm-logout")) {
-                Text("Sign out", color = MaterialTheme.colorScheme.error)
+                Text(stringResource(R.string.ws_sign_out), color = MaterialTheme.colorScheme.error)
             }
         },
-        dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text(stringResource(R.string.ws_cancel)) } },
     )
 }

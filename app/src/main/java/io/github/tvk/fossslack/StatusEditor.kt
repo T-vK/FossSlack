@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
@@ -34,21 +35,28 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Date
 
-private enum class Clear(val label: String) { NEVER("Never"), AFTER("After"), AT("At a time") }
-private enum class Interval(val label: String, val seconds: Long) {
-    MINUTES("Minutes", 60), HOURS("Hours", 3600), DAYS("Days", 86400),
+private enum class Clear(val label: Int) {
+    NEVER(R.string.status_never), AFTER(R.string.status_after), AT(R.string.status_at), ALL_DAY(R.string.status_all_day)
+}
+private enum class Interval(val label: Int, val seconds: Long) {
+    MINUTES(R.string.status_minutes, 60), HOURS(R.string.status_hours, 3600), DAYS(R.string.status_days, 86400),
 }
 
-private data class Preset(val name: String, val text: String, val hours: Int)
-private val presets = listOf(
-    Preset("calendar", "In a meeting", 1), Preset("headphones", "Focusing", 2),
-    Preset("sandwich", "At lunch", 1), Preset("house", "Working from home", 8),
+@Composable
+private fun defaultPresets() = listOf(
+    StatusPreset(stringResource(R.string.status_meeting), ":calendar:", 3600),
+    StatusPreset(stringResource(R.string.status_focus), ":headphones:", 7200),
+    StatusPreset(stringResource(R.string.status_lunch), ":sandwich:", 3600),
+    StatusPreset(stringResource(R.string.status_home), ":house:", 28800),
 )
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun StatusEditor(state: Screen, actions: Actions, back: () -> Unit) {
+    LaunchedEffect(Unit) { actions.loadStatusPresets() }
     val current = state.status ?: ProfileStatus()
+    val fromWorkspace = state.statusPresets.isNotEmpty()
+    val suggestions = if (fromWorkspace) state.statusPresets else defaultPresets()
     val scheduled = state.scheduled
     val focus = LocalFocusManager.current
     val now = Instant.now().epochSecond
@@ -88,13 +96,13 @@ internal fun StatusEditor(state: Screen, actions: Actions, back: () -> Unit) {
     val busy = state.savingStatus || pending
     val count = text.codePointCount(0, text.length)
     val invalidTime = when {
-        later && start <= now -> "Choose a start time in the future."
-        clear == Clear.AT && end <= (if (later) start else now) -> "Choose a clear time after the start."
-        clear == Clear.AFTER && (amount.toLongOrNull() ?: 0) < 1 -> "Enter a duration greater than zero."
+        later && start <= now -> stringResource(R.string.status_future)
+        clear == Clear.AT && end <= (if (later) start else now) -> stringResource(R.string.status_end_later)
+        clear == Clear.AFTER && (amount.toLongOrNull() ?: 0) < 1 -> stringResource(R.string.status_invalid_duration)
         else -> null
     }
     Column(Modifier.fillMaxSize()) {
-        Bar("Set your status", back, subtitle = state.account?.team)
+        Bar(stringResource(R.string.status_editor), back, subtitle = state.account?.team)
         Column(
             Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -110,7 +118,7 @@ internal fun StatusEditor(state: Screen, actions: Actions, back: () -> Unit) {
                     text = it
                 },
                 singleLine = true,
-                label = { Text("What’s your status?") },
+                label = { Text(stringResource(R.string.status_question)) },
                 leadingIcon = {
                     IconButton(
                         onClick = {
@@ -119,35 +127,50 @@ internal fun StatusEditor(state: Screen, actions: Actions, back: () -> Unit) {
                         },
                         modifier = Modifier.testTag("status-emoji"),
                     ) {
-                        if (emoji.isEmpty()) Icon(Icons.Rounded.AddReaction, "Choose emoji") else StatusEmoji(emoji)
+                        if (emoji.isEmpty()) Icon(Icons.Rounded.AddReaction, stringResource(R.string.status_choose_emoji)) else StatusEmoji(emoji)
                     }
                 },
                 supportingText = { Text("$count / 100") }, isError = count > 100,
                 modifier = Modifier.fillMaxWidth().testTag("status-text"), shape = RoundedCornerShape(16.dp),
             )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (preset in presets) SuggestionChip(
-                    onClick = {
-                        focus.clearFocus()
-                        edited = true
-                        text = preset.text
-                        emoji = ":${preset.name}:"
-                        clear = Clear.AFTER
-                        amount = preset.hours.toString()
-                        unit = Interval.HOURS
-                    },
-                    label = { Text(preset.text) }, icon = { StatusEmoji(preset.name) },
-                    modifier = Modifier.testTag("preset-${preset.name}"),
+            if (state.loadingPresets && !fromWorkspace) {
+                Text(
+                    stringResource(R.string.status_loading), style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            } else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                suggestions.forEachIndexed { index, preset ->
+                    val tag = if (fromWorkspace) "workspace-preset-$index" else "preset-${preset.emoji.trim(':')}"
+                    SuggestionChip(
+                        onClick = {
+                            focus.clearFocus()
+                            edited = true
+                            text = preset.text
+                            emoji = preset.emoji
+                            clear = when (preset.duration) {
+                                StatusPreset.ALL_DAY -> Clear.ALL_DAY
+                                0L -> Clear.NEVER
+                                else -> {
+                                    unit = Interval.entries.last { preset.duration % it.seconds == 0L }
+                                    amount = (preset.duration / unit.seconds).toString()
+                                    Clear.AFTER
+                                }
+                            }
+                        },
+                        label = { Text(preset.text.ifBlank { preset.emoji }) },
+                        icon = if (preset.emoji.isBlank()) null else { { StatusEmoji(preset.emoji) } },
+                        modifier = Modifier.testTag(tag),
+                    )
+                }
             }
             Surface(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Starts", style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.status_starts), style = MaterialTheme.typography.titleMedium)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = !later, onClick = { later = false }, label = { Text("Now") })
+                        FilterChip(selected = !later, onClick = { later = false }, label = { Text(stringResource(R.string.status_now)) })
                         FilterChip(
                             selected = later, modifier = Modifier.testTag("start-later"),
-                            onClick = { focus.clearFocus(); later = true }, label = { Text("Later") },
+                            onClick = { focus.clearFocus(); later = true }, label = { Text(stringResource(R.string.status_later)) },
                         )
                     }
                     if (later) {
@@ -156,15 +179,15 @@ internal fun StatusEditor(state: Screen, actions: Actions, back: () -> Unit) {
                             start = it
                         }
                         Text(
-                            "One upcoming status per workspace. Android may delay the start while your device sleeps.",
+                            stringResource(R.string.status_schedule_info),
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                    Text("Clear automatically", style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.status_clear_auto), style = MaterialTheme.typography.titleMedium)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         for (choice in Clear.entries) FilterChip(
-                            selected = clear == choice, label = { Text(choice.label) },
+                            selected = clear == choice, label = { Text(stringResource(choice.label)) },
                             modifier = Modifier.testTag("clear-${choice.name.lowercase()}"),
                             onClick = {
                                 focus.clearFocus()
@@ -177,7 +200,7 @@ internal fun StatusEditor(state: Screen, actions: Actions, back: () -> Unit) {
                         )
                     }
                     when (clear) {
-                        Clear.NEVER -> Unit
+                        Clear.NEVER, Clear.ALL_DAY -> Unit
                         Clear.AT -> DateTimeRow("end", end) {
                             actions.userInteraction()
                             edited = true
@@ -205,7 +228,7 @@ internal fun StatusEditor(state: Screen, actions: Actions, back: () -> Unit) {
                     onClick = { submit(ProfileStatus(), 0) }, enabled = !busy,
                     modifier = Modifier.testTag("clear-status").align(Alignment.CenterHorizontally),
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                ) { Text("Clear current status") }
+                ) { Text(stringResource(R.string.status_clear)) }
             }
         }
         Button(
@@ -215,6 +238,7 @@ internal fun StatusEditor(state: Screen, actions: Actions, back: () -> Unit) {
             onClick = {
                 val expiresAt = when (clear) {
                     Clear.NEVER -> 0L
+                    Clear.ALL_DAY -> endOfStatusDay(if (later) start else Instant.now().epochSecond)
                     Clear.AFTER -> (if (later) start else Instant.now().epochSecond) + amount.toLong() * unit.seconds
                     Clear.AT -> end
                 }
@@ -222,10 +246,10 @@ internal fun StatusEditor(state: Screen, actions: Actions, back: () -> Unit) {
             },
         ) {
             Text(when {
-                busy -> "Saving…"
-                !later -> "Save status"
-                scheduled != null -> "Replace scheduled status"
-                else -> "Schedule status"
+                busy -> stringResource(R.string.status_saving)
+                !later -> stringResource(R.string.status_save)
+                scheduled != null -> stringResource(R.string.status_replace)
+                else -> stringResource(R.string.status_schedule)
             })
         }
     }
@@ -250,13 +274,13 @@ private fun ScheduledCard(scheduled: ScheduledStatus, enabled: Boolean, cancel: 
         ) {
             if (scheduled.status.emoji.isNotBlank()) StatusEmoji(scheduled.status.emoji)
             Column(Modifier.weight(1f)) {
-                Text("Scheduled for $date · $time", style = MaterialTheme.typography.labelMedium)
+                Text(stringResource(R.string.status_scheduled, date, time), style = MaterialTheme.typography.labelMedium)
                 if (scheduled.status.text.isNotEmpty()) Text(
                     scheduled.status.text, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
             }
             TextButton(onClick = cancel, enabled = enabled, modifier = Modifier.testTag("cancel-scheduled")) {
-                Text("Cancel")
+                Text(stringResource(R.string.cancel))
             }
         }
     }
@@ -268,17 +292,17 @@ private fun DurationRow(amount: String, unit: Interval, change: (String) -> Unit
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         OutlinedTextField(
             value = amount, onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) change(it) },
-            label = { Text("Duration") }, singleLine = true, modifier = Modifier.weight(1f).testTag("duration"),
+            label = { Text(stringResource(R.string.status_duration)) }, singleLine = true, modifier = Modifier.weight(1f).testTag("duration"),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         )
         Box {
             OutlinedButton(onClick = { expanded = true }, modifier = Modifier.testTag("duration-unit")) {
-                Text(unit.label)
+                Text(stringResource(unit.label))
                 Icon(Icons.Rounded.ArrowDropDown, null)
             }
             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 for (item in Interval.entries) DropdownMenuItem(
-                    text = { Text(item.label) }, onClick = { select(item); expanded = false },
+                    text = { Text(stringResource(item.label)) }, onClick = { select(item); expanded = false },
                 )
             }
         }
@@ -296,12 +320,12 @@ private fun DateTimeRow(tag: String, epoch: Long, change: (Long) -> Unit) {
     var picker by rememberSaveable { mutableStateOf<String?>(null) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         TextButton(onClick = { picker = "date" }, modifier = Modifier.testTag("$tag-date")) {
-            Icon(Icons.Rounded.Event, "Select date", Modifier.size(18.dp))
+            Icon(Icons.Rounded.Event, stringResource(R.string.status_select_date), Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
             Text(DateFormat.getMediumDateFormat(context).format(value))
         }
         TextButton(onClick = { picker = "time" }, modifier = Modifier.testTag("$tag-time")) {
-            Icon(Icons.Rounded.Schedule, "Select time", Modifier.size(18.dp))
+            Icon(Icons.Rounded.Schedule, stringResource(R.string.status_select_time), Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
             Text(DateFormat.getTimeFormat(context).format(value))
         }
@@ -330,7 +354,7 @@ internal fun StatusEmoji(code: String, onAvatar: Boolean = false) {
     // The badge is an icon inside a fixed-size photo. The editor follows the user's font scale.
     val body = MaterialTheme.typography.bodyLarge
     val style = if (onAvatar) with(LocalDensity.current) {
-        body.copy(fontSize = 18.dp.toSp(), lineHeight = 22.dp.toSp(), letterSpacing = 0.sp)
+        body.copy(fontSize = 15.dp.toSp(), lineHeight = 19.dp.toSp(), letterSpacing = 0.sp)
     } else body.copy(fontSize = 19.sp, lineHeight = 24.sp)
     val description = Modifier.semantics { contentDescription = ":$name:" }
     // Let the font measure glyphs. A fixed dp box clips the baseline at larger font scales.
@@ -338,7 +362,7 @@ internal fun StatusEmoji(code: String, onAvatar: Boolean = false) {
         Text(glyph, description, style = style, maxLines = 1, softWrap = false)
         return
     }
-    val side = with(LocalDensity.current) { style.lineHeight.toDp() }
+    val side = if (onAvatar) 15.dp else with(LocalDensity.current) { style.lineHeight.toDp() }
     Box(
         Modifier.size(side).then(description),
         contentAlignment = Alignment.Center,
@@ -348,7 +372,8 @@ internal fun StatusEmoji(code: String, onAvatar: Boolean = false) {
     }
 }
 
-private val favorites = presets.map { it.name } + listOf(
+private val favorites = listOf(
+    "calendar", "headphones", "sandwich", "house",
     "coffee", "speech_balloon", "computer", "office", "car", "airplane", "palm_tree", "face_with_thermometer",
 )
 
@@ -364,7 +389,7 @@ private fun EmojiPicker(current: String, interaction: () -> Unit, dismiss: () ->
     }
     val exact = term in custom || standardEmoji(term) != null
     AlertDialog(
-        onDismissRequest = dismiss, title = { Text("Choose emoji") },
+        onDismissRequest = dismiss, title = { Text(stringResource(R.string.status_choose_emoji)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
@@ -375,9 +400,9 @@ private fun EmojiPicker(current: String, interaction: () -> Unit, dismiss: () ->
                     },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("emoji-search"),
-                    label = { Text("Search or type :name:") },
+                    label = { Text(stringResource(R.string.status_type_emoji)) },
                 )
-                if (names.isEmpty()) Text("No matching emoji")
+                if (names.isEmpty()) Text(stringResource(R.string.status_no_emoji))
                 else key(term) {
                     LazyVerticalGrid(GridCells.Adaptive(48.dp), Modifier.heightIn(max = 280.dp)) {
                         items(names, key = { it }) { name ->
@@ -391,12 +416,12 @@ private fun EmojiPicker(current: String, interaction: () -> Unit, dismiss: () ->
         },
         confirmButton = {
             if (exact) TextButton(onClick = { select(":$term:") }, modifier = Modifier.testTag("use-emoji")) {
-                Text("Use :$term:", maxLines = 1, overflow = TextOverflow.Ellipsis)
-            } else TextButton(onClick = dismiss) { Text("Cancel") }
+                Text(stringResource(R.string.status_use_emoji, term), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            } else TextButton(onClick = dismiss) { Text(stringResource(R.string.cancel)) }
         },
         dismissButton = {
             if (current.isNotBlank()) TextButton(onClick = { select("") }, modifier = Modifier.testTag("remove-emoji")) {
-                Text("Remove emoji")
+                Text(stringResource(R.string.status_remove_emoji))
             }
         },
     )

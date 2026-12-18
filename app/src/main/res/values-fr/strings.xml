@@ -1,0 +1,25 @@
+<resources>
+    <string name="language">Langue</string>
+    <string name="follow_system">Langue du système</string>
+    <string name="own_preview">Vous : %1$s</string>
+    <string name="cancel">Annuler</string>
+    <string name="error_session">Votre session Slack a expiré. Veuillez vous reconnecter.</string>
+    <string name="error_slow">Slack limite le nombre de requêtes. Nouvel essai dans un instant.</string>
+    <string name="error_offline">Impossible de joindre Slack. Vérifiez votre connexion.</string>
+    <string name="error_denied">Slack a refusé cette action dans votre espace de travail.</string>
+    <string name="error_invalid_status">Vérifiez le texte et l’emoji de votre statut.</string>
+    <string name="error_schedule">Android n’a pas pu programmer ce statut. Réessayez.</string>
+    <string name="error_too_long">Ce message est trop long. Raccourcissez-le et réessayez.</string>
+    <string name="error_failed">Slack n’a pas pu traiter la demande (%1$s).</string>
+    <string name="error_thread">Ce fil de discussion n’est plus disponible.</string>
+    <string name="error_room">Vous n’avez plus accès à cette conversation.</string>
+    <string name="error_cancel">Impossible d’annuler le statut programmé.</string>
+    <string name="error_workspace">Impossible d’ouvrir l’espace de travail enregistré. Reconnectez-vous.</string>
+    <string name="error_keystore">Impossible d’enregistrer votre session dans le coffre de clés de l’appareil.</string>
+    <string name="error_permissions">Autorisez les notifications dans les paramètres Android pour utiliser le mode Actif ou les alertes en arrière-plan.</string>
+    <string name="error_channel">Autorisez la notification de vérification en arrière-plan de FossSlack dans les paramètres Android.</string>
+    <string name="error_service">Android n’a pas pu démarrer le service en arrière-plan. Réessayez avec FossSlack ouvert.</string>
+    <string name="error_external">Cette connexion vous redirige hors de slack.com. Utilisez la connexion par e-mail de Slack.</string>
+    <string name="error_reload">Impossible de joindre Slack. Vérifiez la connexion et rechargez la page.</string>
+    <string name="error_open">Slack n’a pas encore ouvert d’espace de travail. Sélectionnez-en un ou rechargez la page.</string>
+</resources>

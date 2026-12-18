@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="login_intro">Indica qué datos quieres que FossSlack complete en Slack. Deja los campos vacíos para iniciar sesión en el sitio web de Slack.</string>
+    <string name="login_email">Correo electrónico (opcional)</string>
+    <string name="login_email_invalid">Escribe una dirección de correo válida.</string>
+    <string name="login_password">Contraseña (opcional)</string>
+    <string name="login_saved_password">Contraseña guardada</string>
+    <string name="login_skip_password">Omitir la contraseña guardada</string>
+    <string name="login_replace_hint">Escribe otra contraseña o toca × para continuar sin la contraseña guardada.</string>
+    <string name="login_save_details">Guardar el espacio de trabajo y el correo en este teléfono tras iniciar sesión correctamente.</string>
+    <string name="login_save_password">Guardar el espacio de trabajo, el correo y la contraseña en este teléfono tras iniciar sesión correctamente.</string>
+    <string name="login_switch_account">Cambiar de cuenta</string>
+    <string name="login_saved_accounts">Cuentas guardadas</string>
+    <string name="login_other">Usar otra cuenta</string>
+    <string name="login_forget">Eliminar</string>
+    <string name="login_forget_description">Eliminar %1$s de %2$s</string>
+    <string name="login_forget_title">¿Eliminar esta cuenta guardada?</string>
+    <string name="login_forget_explain">¿Quieres eliminar los datos de acceso de %1$s en %2$s de este teléfono? Conservarás tu cuenta de Slack.</string>
+    <string name="login_forget_all">Eliminar todas las cuentas guardadas</string>
+    <string name="login_confirm_forget_all">¿Quieres eliminar todos los datos de acceso guardados en este teléfono? Conservarás tus cuentas de Slack.</string>
+    <string name="login_save_failed">Has iniciado sesión, pero FossSlack no ha podido guardar los datos de acceso.</string>
+    <string name="login_accounts_unavailable">FossSlack no ha podido leer tus datos de acceso guardados. Puedes volver a escribirlos.</string>
+    <string name="login_fill_help">Si Slack te pide un código o una verificación, completa ese paso en la página de Slack.</string>
+</resources>

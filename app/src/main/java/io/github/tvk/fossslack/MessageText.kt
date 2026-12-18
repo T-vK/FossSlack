@@ -7,6 +7,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -17,6 +18,10 @@ import io.github.tvk.fossslack.SlackMarkup.Kind
 
 @Composable
 internal fun MessageText(message: Message) {
+    if (message.text.isBlank()) {
+        if (message.images.isEmpty()) Text(stringResource(R.string.chat_attachment), style = MaterialTheme.typography.bodyLarge)
+        return
+    }
     val markup = message.markup
     if (markup == null || markup.spans.isEmpty()) {
         Text(message.text, style = MaterialTheme.typography.bodyLarge)

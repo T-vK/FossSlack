@@ -13,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 
 private fun Context.exempt(): Boolean =
@@ -28,25 +29,24 @@ internal fun RealTimeSettings(state: Screen, actions: Actions) {
     }
     HorizontalDivider(Modifier.padding(horizontal = 16.dp))
     Setting(
-        "Real-time alerts",
-        "Keep a live connection for direct messages and mentions. Warn after 30 seconds offline. " +
-            "This turns on background alerts and can use substantially more battery.",
+        stringResource(R.string.ws_live_alerts),
+        stringResource(R.string.ws_live_hint),
         state.realTime, "real-time", actions::realTime,
     )
     if (state.realTime || state.keepActive) {
         Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
             Text(
-                if (state.connected) "Connected to Slack" else "Connecting to Slack…",
+                stringResource(if (state.connected) R.string.ws_connected else R.string.ws_connecting),
                 style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.testTag("connection-state"),
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                when {
-                    exempt -> "Battery optimization is off for FossSlack."
-                    unsupported -> "In Android settings, allow unrestricted battery use for FossSlack."
-                    else -> "Android can pause alerts while the screen is off. Allow unrestricted battery use for faster delivery."
-                },
+                stringResource(when {
+                    exempt -> R.string.ws_battery_exempt
+                    unsupported -> R.string.ws_battery_manual
+                    else -> R.string.ws_battery_hint
+                }),
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (!exempt && !unsupported) {
@@ -56,7 +56,7 @@ internal fun RealTimeSettings(state: Screen, actions: Actions) {
                     runCatching { request.launch(direct) }.recoverCatching {
                         request.launch(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
                     }.onFailure { unsupported = true }
-                }, modifier = Modifier.testTag("battery-settings")) { Text("Allow unrestricted battery use") }
+                }, modifier = Modifier.testTag("battery-settings")) { Text(stringResource(R.string.ws_allow_battery)) }
             }
         }
     }

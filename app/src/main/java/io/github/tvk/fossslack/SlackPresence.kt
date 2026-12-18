@@ -11,7 +11,8 @@ import okhttp3.*
 import kotlin.random.Random
 
 private val eventRoom = Regex("[CDG][A-Z0-9]{1,32}")
-private val eventUser = Regex("[UW][A-Z0-9]+")
+private val eventUser = Regex("[UW][A-Z0-9]{1,32}")
+private const val MAX_DM_MEMBERS = 100
 private val eventTimestamp = Regex("[0-9]{1,14}(?:\\.[0-9]{1,9})?")
 private const val ACTIVITY_INTERVAL = 20_000L
 
@@ -34,10 +35,24 @@ internal class SlackPresence(
     override val connected = online.asStateFlow()
     private val selfActive = MutableStateFlow<Boolean?>(null)
     override val selfPresence = selfActive.asStateFlow()
+    private val memberActive = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+    override val memberPresence = memberActive.asStateFlow()
+    private var observedMembers = emptySet<String>()
     @Volatile private var observedUser: String? = null
 
     override fun observeSelf(userId: String) {
         observedUser = userId.takeIf(eventUser::matches)
+    }
+
+    override fun observeMembers(userIds: Set<String>) {
+        val members = userIds.asSequence().filter { it != observedUser && eventUser.matches(it) }
+            .take(MAX_DM_MEMBERS).toSet()
+        synchronized(lock) {
+            if (members == observedMembers) return
+            observedMembers = members
+            memberActive.value = memberActive.value.filterKeys { it in members }
+            input?.trySend(Unit)
+        }
     }
 
     override val changes = MutableSharedFlow<String>(
@@ -154,15 +169,15 @@ internal class SlackPresence(
         onConnected: () -> Unit,
     ) = coroutineScope {
         var id = 0L
-        fun send(type: String, reason: String? = null, subscribe: String? = null): Long? = synchronized(lock) {
+        fun send(type: String, reason: String? = null, subscribe: Set<String>? = null): Long? = synchronized(lock) {
             if (gateway.closed.isCompleted) return null
             val frame = buildJsonObject {
                 put("type", type)
                 put("id", ++id)
                 if (reason != null) put("reason", reason)
-                if (subscribe != null) putJsonArray("ids") { add(subscribe) }
+                if (subscribe != null) putJsonArray("ids") { subscribe.forEach { add(it) } }
             }
-            if (subscribe != null) gateway.subscriptionId = id
+            if (subscribe != null) gateway.sentSubscription(id, subscribe)
             if (!socket.send(frame.toString())) {
                 gateway.terminate()
                 return null
@@ -170,7 +185,19 @@ internal class SlackPresence(
             id
         }
 
-        gateway.self?.let { send("presence_sub", subscribe = it) }
+        // Each presence_sub replaces the complete list. Set equality avoids
+        // subscribing again just because the inbox changed order.
+        var requestedMembers: Set<String>? = null
+        fun subscribe() {
+            val self = gateway.self ?: return
+            synchronized(lock) {
+                if (gateway.rejected) return
+                val members = if (gateway.membersRejected) emptySet() else observedMembers
+                if (members == requestedMembers) return
+                requestedMembers = members
+                send("presence_sub", subscribe = setOf(self) + members)
+            }
+        }
 
         var lastInteraction: Long? = null
         var lastAutomatic: Long? = null
@@ -215,6 +242,7 @@ internal class SlackPresence(
         val inputs = Channel<Unit>(Channel.CONFLATED)
         synchronized(lock) {
             input = inputs
+            subscribe()
             signal(keepActiveMode.value)
         }
         try {
@@ -222,7 +250,10 @@ internal class SlackPresence(
             online.value = true
             onConnected() // One initial refresh covers hello and any queued signals.
             launch {
-                for (wake in inputs) repeat(signal()) { onConnected() }
+                for (wake in inputs) {
+                    subscribe()
+                    repeat(signal()) { onConnected() }
+                }
             }
             val recurring = launch {
                 keepActiveMode.collectLatest { mode ->
@@ -259,8 +290,20 @@ internal class SlackPresence(
 
     private inner class Gateway : WebSocketListener() {
         val self = observedUser
-        var subscriptionId: Long? = null
-        private var rejected = false
+        private var subscribed = emptySet<String>()
+        var rejected = false
+            private set
+        var membersRejected = false
+            private set
+        private val subscriptionIds = ArrayDeque<Long>()
+
+        fun sentSubscription(id: Long, ids: Set<String>) {
+            subscribed = ids
+            // A late rejection of a superseded request cannot undo its replacement.
+            if (subscriptionIds.size == 8) subscriptionIds.removeFirst()
+            subscriptionIds.addLast(id)
+        }
+
         val hello = CompletableDeferred<Boolean>()
         val closed = CompletableDeferred<Unit>()
         val pongs = Channel<Long>(Channel.CONFLATED)
@@ -275,10 +318,16 @@ internal class SlackPresence(
                 val reply = (frame["reply_to"] as? JsonPrimitive)?.longOrNull
                 synchronized(lock) {
                     if (closed.isCompleted) return
-                    if (reply != null && reply == subscriptionId) {
-                        // Presence is optional. Leave messaging and the HTTP fallback running.
-                        rejected = true
+                    if (reply != null && reply in subscriptionIds) {
+                        if (reply != subscriptionIds.last() || subscribed.isEmpty()) return
+                        // Try self alone once. If that fails, leave messaging and
+                        // the HTTP fallback running until the next connection.
+                        rejected = subscribed.size == 1
+                        membersRejected = true
+                        subscribed = emptySet()
                         selfActive.value = null
+                        memberActive.value = emptyMap()
+                        if (!rejected) input?.trySend(Unit)
                         return
                     }
                 }
@@ -286,18 +335,24 @@ internal class SlackPresence(
             when (type) {
                 "hello" -> hello.complete(true)
                 "presence_change" -> {
-                    val id = self ?: return
-                    val users = (frame["users"] as? JsonArray).orEmpty()
-                    if ((frame["user"] as? JsonPrimitive)?.content != id &&
-                        users.none { (it as? JsonPrimitive)?.content == id }
-                    ) return
                     val active = when ((frame["presence"] as? JsonPrimitive)?.content) {
                         "active" -> true
                         "away" -> false
                         else -> return
                     }
+                    val users = (frame["users"] as? JsonArray).orEmpty()
+                    val single = (frame["user"] as? JsonPrimitive)?.content
+                    val updates = mutableMapOf<String, Boolean>()
                     synchronized(lock) {
-                        if (!closed.isCompleted && subscriptionId != null && !rejected) selfActive.value = active
+                        if (closed.isCompleted || subscribed.isEmpty()) return
+                        fun update(id: String?) {
+                            if (id == null || id !in subscribed) return
+                            if (id == self) selfActive.value = active
+                            else if (id in observedMembers) updates[id] = active
+                        }
+                        update(single)
+                        users.forEach { update((it as? JsonPrimitive)?.content) }
+                        if (updates.isNotEmpty()) memberActive.value = memberActive.value + updates
                     }
                 }
                 "pong" -> (frame["reply_to"] as? JsonPrimitive)?.longOrNull?.let { pongs.trySend(it) }
@@ -327,6 +382,7 @@ internal class SlackPresence(
                 // Late callbacks from a retired socket must not clear its replacement's state.
                 if (closed.isCompleted) return
                 selfActive.value = null
+                memberActive.value = emptyMap()
                 closed.complete(Unit)
                 hello.complete(false)
             }

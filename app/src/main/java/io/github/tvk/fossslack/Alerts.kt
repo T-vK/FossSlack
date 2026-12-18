@@ -23,6 +23,10 @@ internal class Alerts(
     // WebSocket and polling share the same cursor. A concurrent history request
     // rechecks it after network I/O, so a live delivery cannot be posted twice.
     fun live(room: Room, message: Message, visible: Boolean, post: (Room, Message) -> Unit) {
+        if (room.notifyMode == NotifyMode.MUTED) {
+            read(room.id, message.id)
+            return
+        }
         val ts = message.id.toBigDecimal()
         if (message.mine || (!room.direct && !message.mentionsMe) ||
             ts <= room.lastRead.toBigDecimal() || ts <= cursor(room.id).toBigDecimal()) return
@@ -38,6 +42,10 @@ internal class Alerts(
     ) {
         // Bound fan-out even when joining a workspace with many unread DMs.
         val interesting = rooms.filter { room ->
+            if (room.notifyMode == NotifyMode.MUTED) {
+                read(room.id, room.latest)
+                return@filter false
+            }
             if (room.unread == 0 || (!room.direct && room.mentionsKnown && room.mentions == 0)) return@filter false
             val after = maxOf(cursor(room.id), room.lastRead, compareBy { it.toBigDecimal() })
             room.latest == "0" || room.latest.toBigDecimal() > after.toBigDecimal()

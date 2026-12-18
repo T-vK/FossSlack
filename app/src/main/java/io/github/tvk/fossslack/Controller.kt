@@ -31,6 +31,7 @@ internal class Controller(
     private val rememberFavorite: (Account, String, Boolean) -> Unit = { _, _, _ -> },
     private val loadFavoriteOrder: (Account, Set<String>) -> List<String> = { _, _ -> emptyList() },
     private val rememberFavoriteOrder: (Account, List<String>) -> Unit = { _, _ -> },
+    private val archive: Archive = Archive(),
 ) {
     private val mutable = MutableStateFlow(Screen())
     val state = mutable.asStateFlow()
@@ -44,6 +45,8 @@ internal class Controller(
     private var presenceWrite: Job? = null
     private var conversation: Job? = null
     private var tracker: Alerts? = null
+    // The socket may win the race with a fresh account's mute settings.
+    private val pendingAlerts = ArrayDeque<Pair<String, Message>>()
     private var notificationRoom: Target? = null
     private var pauseUntil = 0L
     private data class Target(val roomId: String, val threadTs: String? = null)
@@ -56,16 +59,19 @@ internal class Controller(
     private var reloadAgain = false
     private val historyLock = Mutex()
     private val lastMarked = mutableMapOf<String, String>()
-    private var transientProblem: String? = null
+    private var transientProblem: UiError? = null
     private val statusLock = Mutex()
     private var expiration: Job? = null
     private var scheduledStart: Job? = null
     private var profileRead: Job? = null
+    private var presetRead: Job? = null
+    private var nextPresetRead = 0L
     private var previews: ChatPreviews? = null
     private val knownFavorites = mutableSetOf<String>()
     private val needSocket get() = visible || (running && screen.liveInBackground)
 
     fun restore(client: Slack?, alerts: Boolean = false, realTime: Boolean = false, keepActive: Boolean = false) {
+        if (screen.account != null) notificationRoom = null
         reset()
         slack = client
         mutable.value = Screen(checkingLogin = client != null, alerts = alerts && client != null)
@@ -89,10 +95,14 @@ internal class Controller(
         presenceWrite = null
         slack = null
         tracker = null
+        pendingAlerts.clear()
         pauseUntil = 0L
         liveReload = null
         previews = null
+        presetRead = null
+        nextPresetRead = 0L
         knownFavorites.clear()
+        archive.clear()
         roomHistory = emptyList()
         drafts.clear()
         sending.clear()
@@ -107,25 +117,25 @@ internal class Controller(
         clear()
     }
 
-    fun error(text: String?) { mutable.update { it.copy(error = text) } }
+    fun error(text: UiError?) { mutable.update { it.copy(error = text) } }
 
     private suspend fun problem(e: SlackError, automatic: Boolean = false, source: Target? = null) {
         currentCoroutineContext().ensureActive()
         if (e.code in setOf("invalid_auth", "account_inactive", "token_revoked", "token_expired", "not_authed", "wrong_workspace")) {
             logout()
-            error("This Slack session has ended. Please sign in again.")
+            error(UiError(R.string.error_session))
             return
         }
         if (e.code == "ratelimited") pauseUntil = clock() + (e.retrySeconds ?: 60).coerceIn(1, 3600) * 1000L
         if (source != null && target != source) return
         val text = when (e.code) {
-            "ratelimited" -> "Slack asked us to slow down. We’ll retry shortly."
-            "offline" -> "Can’t reach Slack. Check your connection."
-            "restricted_action", "no_permission", "missing_scope" -> "Slack denied this action in your workspace."
-            "invalid_status", "invalid_emoji", "status_text_too_long" -> "Check your status text and emoji."
-            "schedule_failed" -> "Android couldn’t schedule this status. Try again."
-            "msg_too_long" -> "That message is too long. Shorten it and try again."
-            else -> "Slack couldn’t complete the request (${e.code})."
+            "ratelimited" -> UiError(R.string.error_slow)
+            "offline" -> UiError(R.string.error_offline)
+            "restricted_action", "no_permission", "missing_scope" -> UiError(R.string.error_denied)
+            "invalid_status", "invalid_emoji", "status_text_too_long" -> UiError(R.string.error_invalid_status)
+            "schedule_failed" -> UiError(R.string.error_schedule)
+            "msg_too_long" -> UiError(R.string.error_too_long)
+            else -> UiError(R.string.error_failed, e.code)
         }
         if (automatic) transientProblem = text
         val retry = automatic && (e.code == "offline" || e.code == "ratelimited" || e.code.startsWith("http_5"))
@@ -140,8 +150,19 @@ internal class Controller(
         if (!visible) {
             liveReload?.cancel()
             previews?.stop()
+            slack?.connection?.observeMembers(emptySet())
+            updateMemberPresence(emptyMap())
         }
         monitor()
+    }
+
+    private fun updateMemberPresence(reported: Map<String, Boolean>) {
+        val inbox = screen.inbox ?: return
+        val rooms = inbox.rooms.map { room ->
+            val active = if (visible && screen.connected) reported[room.memberId] else null
+            if (active == room.memberActive) room else room.copy(memberActive = active)
+        }
+        if (rooms != inbox.rooms) mutable.update { it.copy(inbox = inbox.copy(rooms = rooms)) }
     }
 
     private fun syncSocket(client: Slack) {
@@ -193,6 +214,7 @@ internal class Controller(
             val status = launch {
                 connection.connected?.collect { up ->
                     mutable.update { it.copy(connected = up) }
+                    updateMemberPresence(if (up) connection.memberPresence?.value.orEmpty() else emptyMap())
                     if (up && screen.realTime) inboxChanges.trySend(Unit)
                 }
             }
@@ -204,6 +226,7 @@ internal class Controller(
                     mutable.update { it.copy(livePresence = reported) }
                 }
             }
+            val members = launch { connection.memberPresence?.collect { updateMemberPresence(it) } }
             launch {
                 fun waitingForActive(): Boolean {
                     val inbox = screen.inbox ?: return false
@@ -253,7 +276,11 @@ internal class Controller(
                 status.cancel()
                 incoming.cancel()
                 availability.cancel()
-                if (isActive) mutable.update { it.copy(connected = false, livePresence = null) }
+                members.cancel()
+                if (isActive) {
+                    mutable.update { it.copy(connected = false, livePresence = null) }
+                    updateMemberPresence(emptyMap())
+                }
                 activity.cancel()
                 badges.cancel()
                 presenceChecks.close()
@@ -292,6 +319,7 @@ internal class Controller(
 
     fun realTime(enabled: Boolean) {
         if (screen.realTime == enabled || (enabled && !screen.alerts)) return
+        if (!enabled) pendingAlerts.clear()
         rememberRealTime(enabled)
         mutable.update { it.copy(realTime = enabled) }
         slack?.let(::syncSocket)
@@ -327,6 +355,18 @@ internal class Controller(
         if (mode == Presence.AWAY && screen.keepActive && presenceWrite?.isActive != true) {
             setActiveMode(false)
         }
+    }
+
+    fun setNotifyMode(room: Room, mode: NotifyMode?) {
+        val account = screen.account ?: return
+        val current = screen.inbox?.rooms?.find { it.id == room.id } ?: return
+        if (mode == NotifyMode.MENTIONS && current.direct) return
+        val updated = archive.update(account, current, current, mode)
+        if (updated.notifyMode == NotifyMode.MUTED) clearAlert(room.id)
+        if (updated.notifyMode == NotifyMode.MUTED || current.notifyMode == NotifyMode.MUTED) {
+            tracker?.read(room.id, current.latest)
+        }
+        updateRoom(room.id) { updated }
     }
 
     fun toggleFavorite(room: Room) {
@@ -386,10 +426,10 @@ internal class Controller(
                         } catch (e: SlackError) {
                             if (current == target && e.code == "thread_not_found" && current.threadTs != null) {
                                 back()
-                                error("This thread is no longer available.")
+                                error(UiError(R.string.error_thread))
                             } else if (current == target && e.code in setOf("channel_not_found", "not_in_channel")) {
                                 goToInbox()
-                                error("You no longer have access to this conversation.")
+                                error(UiError(R.string.error_room))
                                 return@launch
                             } else if (current == target) throw e
                         }
@@ -418,22 +458,41 @@ internal class Controller(
         respectManualAway(inbox.presence)
         val account = screen.account ?: return@withLock
         val previous = screen.inbox?.rooms.orEmpty().associateBy(Room::id)
+        val activeMembers = if (visible && screen.connected) client.connection?.memberPresence?.value.orEmpty() else emptyMap()
         val favorites = screen.favorites.toMutableSet()
         val rooms = inbox.rooms.map { room ->
             if (knownFavorites.add(room.id) && isFavorite(account, room.id)) favorites.add(room.id)
-            room.withRecent(previous[room.id])
+            val old = previous[room.id]
+            val merged = archive.apply(account, room.withRecent(old), old)
+            if (merged.notifyMode == NotifyMode.MUTED && old != null && old.notifyMode != NotifyMode.MUTED) {
+                clearAlert(room.id)
+            }
+            merged.copy(memberActive = activeMembers[merged.memberId])
         }
         val order = if (favorites == screen.favorites) screen.favoriteOrder else loadFavoriteOrder(account, favorites)
         mutable.update { it.copy(inbox = inbox.copy(rooms = rooms), loading = false, favorites = favorites, favoriteOrder = order,
+            room = it.room?.let { active -> rooms.find { r -> r.id == active.id } ?: active },
             refreshing = it.refreshing && !force) }
-        if (visible) previews?.enqueue(inbox.rooms, force)
+        if (visible) previews?.enqueue(rooms, force)
+        if (visible) client.connection?.observeMembers(
+            rooms.asSequence().filter { it.memberId != null && it.memberId != account.userId }
+                .sortedByDescending { it.latest.toBigDecimal() }.mapNotNull { it.memberId }.take(100).toSet()
+        )
         notificationRoom?.let { pending ->
             notificationRoom = null
-            inbox.rooms.find { it.id == pending.roomId }?.let { openAlert(it, pending.threadTs) }
+            rooms.find { it.id == pending.roomId }?.let { openAlert(it, pending.threadTs) }
         }
         val activeTracker = tracker
-        activeTracker?.poll(inbox.rooms, client, { if (visible && screen.thread == null) screen.room?.id else null }) { room, msg ->
-            if (tracker === activeTracker && screen.alerts) post(room, msg)
+        while (pendingAlerts.isNotEmpty()) {
+            val (id, message) = pendingAlerts.removeFirst()
+            val room = rooms.find { it.id == id } ?: continue
+            activeTracker?.live(room, message, visible && screen.room?.id == id, post)
+        }
+        activeTracker?.poll(rooms, client, { if (visible && screen.thread == null) screen.room?.id else null }) { room, msg ->
+            val current = screen.inbox?.rooms?.find { it.id == room.id }
+            if (tracker === activeTracker && screen.alerts && current != null && current.notifyMode != NotifyMode.MUTED) {
+                post(current, msg)
+            }
         }
     }
 
@@ -442,7 +501,10 @@ internal class Controller(
             if (room.latest.toBigDecimal() > summary.latest.toBigDecimal()) return@updateRoom room
             val count = !room.unreadExact && summary.lastRead == room.lastRead && room.unread > 0
             room.copy(
-                latest = summary.latest, preview = summary.preview,
+                latest = summary.latest, preview = summary.preview, previewParts = summary.previewParts,
+                lastMention = maxOf(room.lastMention, summary.lastMention, compareBy { it.toBigDecimal() }),
+                mentions = if (!room.mentionsKnown && summary.lastMention.toBigDecimal() > room.lastRead.toBigDecimal())
+                    maxOf(room.mentions, summary.mentions, 1) else room.mentions,
                 unread = if (count) maxOf(room.unread, summary.unread) else room.unread,
                 unreadExact = if (count) summary.unreadExact && summary.unread >= room.unread else room.unreadExact,
             )
@@ -451,8 +513,11 @@ internal class Controller(
 
     private fun updateRoom(id: String, change: (Room) -> Room) {
         val inbox = screen.inbox ?: return
-        val rooms = inbox.rooms.map { if (it.id == id) change(it) else it }
-        mutable.update { it.copy(inbox = inbox.copy(rooms = rooms)) }
+        val account = screen.account ?: return
+        val old = inbox.rooms.find { it.id == id } ?: return
+        val updated = archive.apply(account, change(old), old)
+        val rooms = inbox.rooms.map { if (it.id == id) updated else it }
+        mutable.update { it.copy(inbox = inbox.copy(rooms = rooms), room = if (it.room?.id == id) updated else it.room) }
     }
 
     private fun receive(client: Slack, event: JsonObject) {
@@ -463,12 +528,24 @@ internal class Controller(
         val broadcast = (event["subtype"] as? JsonPrimitive)?.contentOrNull == "thread_broadcast"
         val showing = visible && screen.room?.id == id &&
             (screen.thread?.id == thread || (broadcast && screen.thread == null))
-        val room = screen.inbox?.rooms?.find { it.id == id } ?: Room(id, "Slack", id.startsWith('D'))
-        if (screen.realTime && screen.alerts) tracker?.live(room, message, showing, post)
-        if (thread == null || broadcast) updateRoom(id) {
-            if (message.id.toBigDecimal() <= it.latest.toBigDecimal()) it
-            else it.copy(latest = message.id, preview = message.summary(id),
-                unread = if (!showing && !message.mine) it.unread + 1 else it.unread)
+        if (screen.realTime && screen.alerts) {
+            val room = screen.inbox?.rooms?.find { it.id == id }
+            if (room != null) tracker?.live(room, message, showing, post)
+            else if (!message.mine && (id.startsWith('D') || message.mentionsMe)) {
+                if (pendingAlerts.size >= 32) pendingAlerts.removeFirst()
+                pendingAlerts.addLast(id to message)
+            }
+        }
+        val mention = message.mentionsMe && !message.mine
+        if (thread == null || broadcast || mention) updateRoom(id) {
+            val incoming = !showing && !message.mine && message.id.toBigDecimal() > it.lastRead.toBigDecimal()
+            val newMention = mention && message.id.toBigDecimal() > it.lastMention.toBigDecimal()
+            val row = if (!newMention) it else it.copy(lastMention = message.id,
+                mentions = if (incoming && (message.id.toBigDecimal() > it.latest.toBigDecimal() || it.mentions == 0))
+                    it.mentions + 1 else it.mentions)
+            if ((thread != null && !broadcast) || message.id.toBigDecimal() <= row.latest.toBigDecimal()) row
+            else row.copy(latest = message.id, preview = message.summary(id), previewParts = message.previewParts(),
+                unread = if (incoming) row.unread + 1 else row.unread)
         }
     }
 
@@ -494,13 +571,15 @@ internal class Controller(
         conversation?.cancel()
         mutable.update { it.copy(loading = true, error = null) }
         conversation = scope.launch(jobs) {
-            val room = try {
+            val direct = try {
                 client.openDirect(contact.id)
             } catch (e: SlackError) {
                 problem(e)
                 return@launch
             }
             currentCoroutineContext().ensureActive()
+            val account = screen.account ?: return@launch
+            val room = archive.apply(account, direct, screen.inbox?.rooms?.find { it.id == direct.id })
             mutable.update { state ->
                 state.copy(inbox = state.inbox?.let { it.copy(rooms = (listOf(room) + it.rooms).distinctBy(Room::id)) })
             }
@@ -597,7 +676,7 @@ internal class Controller(
         val newest = last.id
         updateRoom(room.id) {
             if (newest.toBigDecimal() >= it.latest.toBigDecimal()) {
-                it.copy(latest = newest, preview = last.summary(room.id))
+                it.copy(latest = newest, preview = last.summary(room.id), previewParts = last.previewParts())
             } else it
         }
         if (!visible || newest == lastMarked[room.id]) return@withLock
@@ -605,12 +684,9 @@ internal class Controller(
         if (newest.toBigDecimal() > room.lastRead.toBigDecimal()) client.mark(room.id, newest)
         currentCoroutineContext().ensureActive()
         lastMarked[room.id] = newest
-        mutable.update { state ->
-            state.copy(inbox = state.inbox?.let { list ->
-                list.copy(rooms = list.rooms.map {
-                    if (it.id == room.id) it.copy(unread = 0, unreadExact = true, mentions = 0, lastRead = newest) else it
-                })
-            })
+        updateRoom(room.id) {
+            if (it.latest.toBigDecimal() > newest.toBigDecimal()) it
+            else it.copy(unread = 0, unreadExact = true, mentions = 0, lastRead = newest)
         }
     }
 
@@ -683,6 +759,27 @@ internal class Controller(
         }
     }
 
+    // Suggestions are optional. A failed preference request must not block profile
+    // reads or writes, erase a cached list, or affect another workspace.
+    fun loadStatusPresets() {
+        val profile = slack?.profile ?: return
+        if (presetRead?.isActive == true || clock() < maxOf(pauseUntil, nextPresetRead)) return
+        mutable.update { it.copy(loadingPresets = true) }
+        presetRead = scope.launch(jobs) {
+            try {
+                val presets = profile.presets()
+                currentCoroutineContext().ensureActive()
+                nextPresetRead = clock() + 300_000
+                mutable.update { it.copy(statusPresets = presets) }
+            } catch (e: SlackError) {
+                currentCoroutineContext().ensureActive()
+                nextPresetRead = clock() + (e.retrySeconds ?: 30).coerceIn(1, 3600) * 1000L
+            } finally {
+                if (isActive && profile === slack?.profile) mutable.update { it.copy(loadingPresets = false) }
+            }
+        }
+    }
+
     fun loadStatus() {
         val profile = slack?.profile ?: return
         if (profileRead?.isActive == true || screen.savingStatus) return
@@ -748,7 +845,7 @@ internal class Controller(
             scheduledStart?.cancel()
             mutable.update { it.copy(scheduled = null) }
         } catch (_: SlackError) {
-            error("Couldn’t cancel the scheduled status.")
+            error(UiError(R.string.error_cancel))
         }
     }
 

@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -102,6 +103,7 @@ internal fun CustomEmoji(name: String) {
 internal fun MessageImages(message: Message) {
     val pictures = LocalPictures.current ?: return
     for (image in message.images) key(image) {
+        val description = image.description.ifBlank { stringResource(R.string.chat_shared_image) }
         var expanded by remember { mutableStateOf(false) }
         var attempt by remember { mutableIntStateOf(0) }
         var loading by remember { mutableStateOf(true) }
@@ -116,21 +118,21 @@ internal fun MessageImages(message: Message) {
         when {
             preview != null -> {
                 Image(
-                    preview.asImageBitmap(), image.description,
+                    preview.asImageBitmap(), description,
                     Modifier.padding(top = 6.dp).widthIn(max = 400.dp).heightIn(max = 300.dp)
-                        .clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Enlarge") { expanded = true },
+                        .clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = stringResource(R.string.chat_enlarge)) { expanded = true },
                     contentScale = ContentScale.Fit,
                 )
-                if (expanded) ImageViewer(pictures, image, preview) { expanded = false }
+                if (expanded) ImageViewer(pictures, image, description, preview) { expanded = false }
             }
             loading -> LinearProgressIndicator(Modifier.padding(vertical = 12.dp).width(128.dp))
-            else -> TextButton(onClick = { attempt++ }) { Text("Retry image · ${image.description}") }
+            else -> TextButton(onClick = { attempt++ }) { Text(stringResource(R.string.chat_retry_image, description)) }
         }
     }
 }
 
 @Composable
-private fun ImageViewer(pictures: Pictures, image: SlackImage, preview: Bitmap, close: () -> Unit) {
+private fun ImageViewer(pictures: Pictures, image: SlackImage, description: String, preview: Bitmap, close: () -> Unit) {
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         var full by remember(pictures, image) { mutableStateOf(preview) }
         LaunchedEffect(pictures, image) {
@@ -143,7 +145,7 @@ private fun ImageViewer(pictures: Pictures, image: SlackImage, preview: Bitmap, 
             pan = if (scale == 1f) Offset.Zero else pan + delta
         }
         Box(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()) {
-            Image(full.asImageBitmap(), image.description, Modifier.fillMaxSize().transformable(transform)
+            Image(full.asImageBitmap(), description, Modifier.fillMaxSize().transformable(transform)
                 .graphicsLayer {
                     scaleX = scale
                     scaleY = scale
@@ -152,7 +154,9 @@ private fun ImageViewer(pictures: Pictures, image: SlackImage, preview: Bitmap, 
                     translationX = pan.x.coerceIn(-dx, dx)
                     translationY = pan.y.coerceIn(-dy, dy)
                 })
-            FilledTonalButton(onClick = close, Modifier.align(Alignment.TopEnd).padding(12.dp)) { Text("Close") }
+            FilledTonalButton(onClick = close, Modifier.align(Alignment.TopEnd).padding(12.dp)) {
+                Text(stringResource(R.string.chat_close))
+            }
         }
     }
 }

@@ -1,0 +1,26 @@
+<resources>
+    <string name="app_name" translatable="false">FossSlack</string>
+    <string name="language">Language</string>
+    <string name="follow_system">Follow system</string>
+    <string name="own_preview">You: %1$s</string>
+    <string name="cancel">Cancel</string>
+    <string name="error_session">This Slack session has ended. Please sign in again.</string>
+    <string name="error_slow">Slack asked us to slow down. We’ll retry shortly.</string>
+    <string name="error_offline">Can’t reach Slack. Check your connection.</string>
+    <string name="error_denied">Slack denied this action in your workspace.</string>
+    <string name="error_invalid_status">Check your status text and emoji.</string>
+    <string name="error_schedule">Android couldn’t schedule this status. Try again.</string>
+    <string name="error_too_long">That message is too long. Shorten it and try again.</string>
+    <string name="error_failed">Slack couldn’t complete the request (%1$s).</string>
+    <string name="error_thread">This thread is no longer available.</string>
+    <string name="error_room">You no longer have access to this conversation.</string>
+    <string name="error_cancel">Couldn’t cancel the scheduled status.</string>
+    <string name="error_workspace">Couldn’t open the saved workspace. Sign in again.</string>
+    <string name="error_keystore">Couldn’t save your session in the device keystore.</string>
+    <string name="error_permissions">Allow notifications in Android settings to use Active mode or background alerts.</string>
+    <string name="error_channel">Allow FossSlack’s Background checks notification in Android settings.</string>
+    <string name="error_service">Android couldn’t start the background listener. Try again with FossSlack open.</string>
+    <string name="error_external">This sign-in leaves slack.com. Please use Slack’s email sign-in.</string>
+    <string name="error_reload">Could not reach Slack. Check the connection and reload.</string>
+    <string name="error_open">Slack has not opened a workspace yet. Select one or reload.</string>
+</resources>

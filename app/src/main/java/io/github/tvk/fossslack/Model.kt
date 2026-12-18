@@ -1,10 +1,14 @@
 package io.github.tvk.fossslack
 
+import androidx.annotation.StringRes
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 
 data class Account(val team: String, val teamId: String, val user: String, val userId: String)
 data class Contact(val id: String, val name: String)
+data class UiError(@StringRes val resource: Int, val code: String? = null)
+data class PreviewParts(val mine: Boolean = false, @StringRes val fallback: Int? = null)
+enum class NotifyMode { ALL, MENTIONS, MUTED }
 data class Room(
     val id: String,
     val title: String,
@@ -17,7 +21,18 @@ data class Room(
     val preview: String = "",
     val avatarUrl: String? = null,
     val unreadExact: Boolean = true,
-)
+    val previewParts: PreviewParts = PreviewParts(),
+    val slackNotifyMode: NotifyMode = NotifyMode.ALL,
+    val notifyOverride: NotifyMode? = null,
+    val lastMention: String = "0",
+    val mentionOrder: String? = null,
+    val memberId: String? = null,
+    val statusEmoji: String = "",
+    val memberActive: Boolean? = null,
+) {
+    val notifyMode get() = notifyOverride ?: slackNotifyMode
+    val hasPreview get() = preview.isNotBlank() || previewParts.fallback != null
+}
 data class Message(
     val id: String,
     val author: String,
@@ -28,6 +43,7 @@ data class Message(
     val threadTs: String? = null,
     val images: List<SlackImage> = emptyList(),
     val markup: SlackMarkup? = null,
+    val avatarUrl: String? = null,
 )
 enum class Presence { AUTO, AWAY, ACTIVE }
 internal data class PresenceStatus(val mode: Presence, val active: Boolean)
@@ -36,7 +52,9 @@ internal data class PresenceStatus(val mode: Presence, val active: Boolean)
 internal interface PresenceConnection {
     val connected: kotlinx.coroutines.flow.StateFlow<Boolean>? get() = null
     val selfPresence: kotlinx.coroutines.flow.StateFlow<Boolean?>? get() = null
+    val memberPresence: kotlinx.coroutines.flow.StateFlow<Map<String, Boolean>>? get() = null
     fun observeSelf(userId: String) {}
+    fun observeMembers(userIds: Set<String>) {}
     fun foreground(visible: Boolean) {}
     fun networkChanged() {}
     val events: Flow<kotlinx.serialization.json.JsonObject> get() = emptyFlow()
@@ -86,7 +104,7 @@ data class Screen(
     val loading: Boolean = false,
     val sending: Boolean = false,
     val alerts: Boolean = false,
-    val error: String? = null,
+    val error: UiError? = null,
     val draft: String = "",
     val checkingLogin: Boolean = true,
     /** In a thread, [messages] contains only the replies to this parent. */
@@ -94,6 +112,8 @@ data class Screen(
     val status: ProfileStatus? = null,
     val scheduled: ScheduledStatus? = null,
     val savingStatus: Boolean = false,
+    val statusPresets: List<StatusPreset> = emptyList(),
+    val loadingPresets: Boolean = false,
     val refreshing: Boolean = false,
     val favorites: Set<String> = emptySet(),
     val favoriteOrder: List<String> = emptyList(),
@@ -122,12 +142,13 @@ internal fun Screen.orderedFavorites(): List<String> {
     val remaining = current.mapTo(mutableSetOf()) { it.id }
     val ranked = favoriteOrder.filter { remaining.remove(it) }
     return ranked + current.filter { it.id in remaining }
-        .sortedByDescending { it.latest.toBigDecimalOrNull() }.map { it.id }
+        .sortedByDescending { (it.regular()?.latest ?: it.latest).toBigDecimalOrNull() }.map { it.id }
 }
 
 interface Actions {
     fun userInteraction() {}
     fun loadStatus() {}
+    fun loadStatusPresets() {}
     fun saveStatus(status: ProfileStatus, startsAt: Long) {}
     fun cancelScheduledStatus() {}
     fun login()
@@ -142,6 +163,7 @@ interface Actions {
     fun alerts(enabled: Boolean)
     fun realTime(enabled: Boolean) {}
     fun toggleFavorite(room: Room) {}
+    fun setNotifyMode(room: Room, mode: NotifyMode?) {}
     fun moveFavorite(roomId: String, beforeId: String?) {}
     fun dismissError()
     fun startDirect(contact: Contact)

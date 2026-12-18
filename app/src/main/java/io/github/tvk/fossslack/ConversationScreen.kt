@@ -1,5 +1,6 @@
 package io.github.tvk.fossslack
 
+import android.text.format.DateFormat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -20,8 +21,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -43,8 +47,11 @@ internal fun Conversation(room: Room, state: Screen, actions: Actions) {
     val thread = state.thread
     Column(Modifier.fillMaxSize()) {
         Bar(
-            if (thread == null) roomName else "Thread", actions::back, actions::refresh,
+            if (thread == null) roomName else stringResource(R.string.chat_thread), actions::back, actions::refresh,
             subtitle = if (thread == null) null else roomName,
+            extraAction = {
+                if (thread == null) RoomNotifications(room) { actions.setNotifyMode(room, it) }
+            },
         )
         key(thread?.id) {
             val list = if (thread == null) roomList else rememberLazyListState()
@@ -52,8 +59,8 @@ internal fun Conversation(room: Room, state: Screen, actions: Actions) {
                 when {
                     thread != null || state.messages.isNotEmpty() -> Timeline(state, list, actions::openThread)
                     state.loading -> Loading()
-                    state.error == null -> Empty("No messages yet")
-                    else -> Empty("Refresh to try again")
+                    state.error == null -> Empty(stringResource(R.string.chat_no_messages))
+                    else -> Empty(stringResource(R.string.chat_retry))
                 }
             }
             Composer(state.draft, state.sending, thread != null, actions)
@@ -87,9 +94,12 @@ private fun Timeline(state: Screen, list: LazyListState, openThread: (Message) -
         previousId = newest.id
         if (!state.loading) initialized = true
     }
-    val format24 = android.text.format.DateFormat.is24HourFormat(LocalContext.current)
-    val time = remember(format24) { DateTimeFormatter.ofPattern(if (format24) "HH:mm" else "h:mm a") }
-    val date = remember { DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM) }
+    val locale = LocalConfiguration.current.locales[0]
+    val format24 = DateFormat.is24HourFormat(LocalContext.current)
+    val time = remember(locale, format24) {
+        DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, if (format24) "Hm" else "hm"), locale)
+    }
+    val date = remember(locale) { DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale) }
     val today = LocalDate.now()
     Box {
         LazyColumn(
@@ -106,8 +116,8 @@ private fun Timeline(state: Screen, list: LazyListState, openThread: (Message) -
                 Column {
                     if (day != null && day != before?.toLocalDate()) {
                         val label = when (day) {
-                            today -> "Today"
-                            today.minusDays(1) -> "Yesterday"
+                            today -> stringResource(R.string.chat_today)
+                            today.minusDays(1) -> stringResource(R.string.chat_yesterday)
                             else -> day.format(date)
                         }
                         Row(
@@ -132,7 +142,7 @@ private fun Timeline(state: Screen, list: LazyListState, openThread: (Message) -
                 onClick = { scope.launch { list.animateScrollToItem(latestIndex) } },
                 modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp),
                 containerColor = MaterialTheme.colorScheme.primaryContainer, shape = CircleShape,
-            ) { Icon(Icons.Rounded.ArrowDownward, "Jump to latest") }
+            ) { Icon(Icons.Rounded.ArrowDownward, stringResource(R.string.chat_jump_to_latest)) }
         }
     }
 }
@@ -141,9 +151,9 @@ private fun Timeline(state: Screen, list: LazyListState, openThread: (Message) -
 private fun ThreadDivider(count: Int, loading: Boolean, failed: Boolean) {
     val label = when {
         count > 0 -> repliesLabel(count)
-        loading -> "Loading replies…"
-        failed -> "Refresh to try again"
-        else -> "No replies yet"
+        loading -> stringResource(R.string.chat_loading_replies)
+        failed -> stringResource(R.string.chat_retry)
+        else -> stringResource(R.string.chat_no_replies)
     }
     Row(
         Modifier.fillMaxWidth().padding(16.dp),
@@ -154,7 +164,8 @@ private fun ThreadDivider(count: Int, loading: Boolean, failed: Boolean) {
     }
 }
 
-private fun repliesLabel(count: Int) = if (count == 1) "1 reply" else "$count replies"
+@Composable
+private fun repliesLabel(count: Int) = pluralStringResource(R.plurals.chat_replies, count, count)
 
 @Composable
 private fun MessageRow(message: Message, time: String, openThread: ((Message) -> Unit)?) {
@@ -165,7 +176,7 @@ private fun MessageRow(message: Message, time: String, openThread: ((Message) ->
         Modifier.fillMaxWidth().testTag("message-${message.id}").then(highlight).padding(horizontal = 16.dp, vertical = 9.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Avatar(message.author, Modifier.size(36.dp))
+        Avatar(message.author, Modifier.size(36.dp), message.avatarUrl)
         Column(Modifier.weight(1f)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -176,7 +187,7 @@ private fun MessageRow(message: Message, time: String, openThread: ((Message) ->
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        if (message.mine) "You" else message.author,
+                        if (message.mine) stringResource(R.string.chat_you) else message.author,
                         Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleSmall,
                         color = if (message.mine) palette.primary else palette.onSurface,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold,
@@ -188,7 +199,10 @@ private fun MessageRow(message: Message, time: String, openThread: ((Message) ->
                         onClick = { openThread(message) },
                         modifier = Modifier.size(32.dp).testTag("thread-${message.id}"),
                     ) {
-                        Icon(Icons.AutoMirrored.Rounded.Reply, "Reply in thread", Modifier.size(20.dp), tint = palette.onSurfaceVariant)
+                        Icon(
+                            Icons.AutoMirrored.Rounded.Reply, stringResource(R.string.chat_reply_in_thread),
+                            Modifier.size(20.dp), tint = palette.onSurfaceVariant,
+                        )
                     }
                 }
             }
@@ -202,7 +216,7 @@ private fun MessageRow(message: Message, time: String, openThread: ((Message) ->
                 ) {
                     Icon(Icons.Rounded.Forum, null, Modifier.size(17.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(if (message.replyCount > 0) repliesLabel(message.replyCount) else "View thread")
+                    Text(if (message.replyCount > 0) repliesLabel(message.replyCount) else stringResource(R.string.chat_view_thread))
                 }
             }
         }
@@ -212,6 +226,7 @@ private fun MessageRow(message: Message, time: String, openThread: ((Message) ->
 @Composable
 private fun Composer(draft: String, sending: Boolean, replying: Boolean, actions: Actions) {
     val colors = MaterialTheme.colorScheme
+    val fieldLabel = stringResource(if (replying) R.string.chat_thread_reply else R.string.chat_message)
     Row(
         Modifier.fillMaxWidth().padding(12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -219,9 +234,7 @@ private fun Composer(draft: String, sending: Boolean, replying: Boolean, actions
     ) {
         BasicTextField(
             value = draft, onValueChange = actions::draft,
-            modifier = Modifier.weight(1f).testTag("draft").semantics {
-                contentDescription = if (replying) "Thread reply" else "Message"
-            },
+            modifier = Modifier.weight(1f).testTag("draft").semantics { contentDescription = fieldLabel },
             maxLines = 5, readOnly = sending, cursorBrush = SolidColor(colors.primary),
             textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
         ) { inner ->
@@ -229,7 +242,10 @@ private fun Composer(draft: String, sending: Boolean, replying: Boolean, actions
                 Modifier.fillMaxWidth().background(colors.surfaceVariant, RoundedCornerShape(22.dp))
                     .padding(horizontal = 16.dp, vertical = 12.dp),
             ) {
-                if (draft.isEmpty()) Text(if (replying) "Reply in thread" else "Write a message", color = colors.onSurfaceVariant)
+                if (draft.isEmpty()) Text(
+                    stringResource(if (replying) R.string.chat_reply_in_thread else R.string.chat_write_message),
+                    color = colors.onSurfaceVariant,
+                )
                 inner()
             }
         }
@@ -238,7 +254,11 @@ private fun Composer(draft: String, sending: Boolean, replying: Boolean, actions
             modifier = Modifier.size(48.dp).testTag("send"),
         ) {
             if (sending) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-            else Icon(Icons.AutoMirrored.Rounded.Send, if (replying) "Send reply" else "Send message", Modifier.size(22.dp))
+            else Icon(
+                Icons.AutoMirrored.Rounded.Send,
+                stringResource(if (replying) R.string.chat_send_reply else R.string.chat_send_message),
+                Modifier.size(22.dp),
+            )
         }
     }
 }

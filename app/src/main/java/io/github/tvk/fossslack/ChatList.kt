@@ -1,8 +1,10 @@
 package io.github.tvk.fossslack
 
 import android.text.format.DateFormat
+import androidx.annotation.StringRes
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -31,6 +33,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.customActions
@@ -51,31 +55,34 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-internal enum class ChatTab(val title: String) { HOME("Home"), UNREAD("Unread"), FAVORITES("Favorites") }
+internal enum class ChatTab(@StringRes val title: Int) {
+    HOME(R.string.ws_home), UNREAD(R.string.ws_unread), FAVORITES(R.string.ws_favorites),
+    ARCHIVE(R.string.ws_archive),
+}
 
 private val Room.hasUnread get() = unread > 0 || mentions > 0
+private val Room.archived get() = notifyMode != NotifyMode.ALL
 
 @Composable
 internal fun ChatNavigation(rooms: List<Room>, selected: ChatTab, select: (ChatTab) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val unread = rooms.count { it.hasUnread }
+    val unread = remember(rooms) { rooms.count { it.regular()?.hasUnread == true } }
     NavigationBar(containerColor = colors.surface, tonalElevation = 0.dp, windowInsets = WindowInsets(0)) {
-        for (tab in ChatTab.entries) {
-            val icon = when (tab) {
-                ChatTab.HOME -> Icons.Rounded.Home
-                ChatTab.UNREAD -> Icons.Rounded.MarkChatUnread
-                ChatTab.FAVORITES -> Icons.Rounded.Star
-            }
+        for ((tab, icon) in listOf(
+            ChatTab.HOME to Icons.Rounded.Home,
+            ChatTab.UNREAD to Icons.Rounded.MarkChatUnread,
+            ChatTab.FAVORITES to Icons.Rounded.Star,
+        )) {
             NavigationBarItem(
                 selected = tab == selected, onClick = { select(tab) },
                 icon = {
                     if (tab == ChatTab.UNREAD && unread > 0) {
                         BadgedBox(badge = {
-                            Badge(containerColor = colors.primary) { Text(if (unread > 99) "99+" else "$unread") }
+                            Badge(containerColor = colors.primary) { Text(badgeText(unread), Modifier.testTag("unread-chats")) }
                         }) { Icon(icon, null) }
                     } else Icon(icon, null)
                 },
-                label = { Text(tab.title) },
+                label = { Text(stringResource(tab.title)) },
                 colors = NavigationBarItemDefaults.colors(
                     indicatorColor = colors.primaryContainer, selectedIconColor = colors.onPrimaryContainer,
                     selectedTextColor = colors.primary, unselectedIconColor = colors.onSurfaceVariant,
@@ -89,26 +96,42 @@ internal fun ChatNavigation(rooms: List<Room>, selected: ChatTab, select: (ChatT
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ChatList(state: Screen, actions: Actions, tab: ChatTab, query: String, compose: () -> Unit) {
+internal fun ChatList(
+    state: Screen, actions: Actions, tab: ChatTab, query: String,
+    compose: (() -> Unit)? = null, openArchive: (() -> Unit)? = null,
+) {
     val rooms = state.inbox?.rooms.orEmpty()
+    val byId = remember(rooms) { rooms.associateBy { it.id } }
     val ordered = remember(rooms, tab, state.favorites, state.favoriteOrder) {
         if (tab == ChatTab.FAVORITES) {
-            val byId = rooms.associateBy { it.id }
-            state.orderedFavorites().mapNotNull { byId[it] }
+            // Muting a favorite silences its badge without removing the shortcut or changing its rank.
+            state.orderedFavorites().mapNotNull { byId[it] }.map {
+                it.regular() ?: it.copy(unread = 0, mentions = 0)
+            }
         } else {
+            val eligible = if (tab == ChatTab.ARCHIVE) rooms.filter { it.archived } else rooms.mapNotNull { it.regular() }
             // Slack timestamps are decimal strings. Preserve ties and the full subsecond precision.
-            rooms.map { it to it.latest.toBigDecimalOrNull() }.sortedByDescending { it.second }.map { it.first }
+            eligible.map { it to it.latest.toBigDecimalOrNull() }.sortedByDescending { it.second }.map { it.first }
         }
     }
-    val shown = remember(ordered, query, tab) {
-        val term = query.trim().trimStart('#', '@')
+    val term = query.trim().trimStart('#', '@')
+    val archiveCount = remember(rooms, term, tab) {
+        if (tab == ChatTab.HOME) rooms.count { it.archived && it.title.contains(term, ignoreCase = true) } else 0
+    }
+    val shown = remember(ordered, term, tab) {
         ordered.filter { room ->
             room.title.contains(term, ignoreCase = true) && (tab != ChatTab.UNREAD || room.hasUnread)
         }
     }
-    val today = LocalDate.now()
-    val use24h = DateFormat.is24HourFormat(LocalContext.current)
-    val formats = remember(today, use24h, Locale.getDefault()) { ChatTime(today, use24h) }
+    val context = LocalContext.current
+    val locale = context.resources.configuration.locales[0]
+    val use24h = DateFormat.is24HourFormat(context.applicationContext)
+    val yesterday = stringResource(R.string.ws_yesterday)
+    val zone = ZoneId.systemDefault()
+    val today = LocalDate.now(zone)
+    val formats = remember(today, zone, locale, use24h, yesterday) {
+        ChatTime(today, zone, locale, use24h, yesterday)
+    }
     PullToRefreshBox(
         isRefreshing = state.refreshing, onRefresh = actions::refresh,
         modifier = Modifier.fillMaxSize().testTag("pull-refresh"),
@@ -121,7 +144,7 @@ internal fun ChatList(state: Screen, actions: Actions, tab: ChatTab, query: Stri
             val rows = current?.rooms ?: shown
             ScrollDuringDrag(list, current)
             // Capture this before layout anchors the old first chat by ID at its new position.
-            val first = rows.firstOrNull()?.id
+            val first = if (archiveCount > 0) "archive" else rows.firstOrNull()?.id
             val wasAtTop = remember(first) {
                 !list.isScrollInProgress && list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0
             }
@@ -131,7 +154,7 @@ internal fun ChatList(state: Screen, actions: Actions, tab: ChatTab, query: Stri
             Column(Modifier.fillMaxSize()) {
                 if (tab == ChatTab.FAVORITES && query.isNotEmpty() && ordered.size > 1) {
                     Text(
-                        "Clear search to reorder favorites.", Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        stringResource(R.string.ws_clear_to_reorder), Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -140,7 +163,10 @@ internal fun ChatList(state: Screen, actions: Actions, tab: ChatTab, query: Stri
                         .then(if (reorder) Modifier.dragHandles(list, shown, actions) { drag = it } else Modifier),
                 ) {
                     LazyColumn(Modifier.fillMaxSize().testTag("rooms"), state = list) {
-                        if (rows.isEmpty()) {
+                        if (archiveCount > 0 && openArchive != null) {
+                            item(key = "archive") { ArchiveRow(archiveCount, openArchive) }
+                        }
+                        if (rows.isEmpty() && archiveCount == 0) {
                             item {
                                 Box(Modifier.fillParentMaxSize(), contentAlignment = Alignment.Center) {
                                     if (rooms.isEmpty() && state.loading) Loading()
@@ -149,30 +175,52 @@ internal fun ChatList(state: Screen, actions: Actions, tab: ChatTab, query: Stri
                             }
                         } else {
                             itemsIndexed(rows, key = { _, room -> room.id }) { index, room ->
+                                // The preview and its timestamp describe the latest message even if
+                                // only a mention can move the row. Open the unfiltered conversation.
+                                val original = byId[room.id] ?: room
                                 Row(Modifier.previewDrop(current, index), verticalAlignment = Alignment.CenterVertically) {
                                     if (reorder) ReorderHandle(rows, index, actions)
                                     RoomRow(
-                                        room, remember(room.latest, formats) { formats.label(room.latest) },
-                                        room.id in state.favorites, withHandle = reorder, actions = actions,
+                                        room, remember(original.latest, formats) { formats.label(original.latest) },
+                                        room.id in state.favorites, withHandle = reorder, actions = actions, original = original,
                                     )
                                 }
                             }
                             if (query.isEmpty()) item { Spacer(Modifier.height(88.dp)) }
                         }
                     }
-                    if (current != null) DraggedFavorite(current, list, formats)
+                    if (current != null) {
+                        val lifted = current.rooms[current.from]
+                        DraggedFavorite(current, list, formats.label(byId[lifted.id]?.latest ?: lifted.latest))
+                    }
                 }
             }
-            if (state.inbox != null && query.isEmpty() && current == null) {
+            if (compose != null && state.inbox != null && query.isEmpty() && current == null) {
                 FloatingActionButton(
                     onClick = compose, containerColor = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.align(Alignment.BottomEnd).padding(18.dp).testTag("new-dm"),
                     shape = RoundedCornerShape(18.dp),
                 ) {
-                    Icon(Icons.Rounded.Edit, "New message")
+                    Icon(Icons.Rounded.Edit, stringResource(R.string.ws_new_message))
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ArchiveRow(count: Int, open: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().testTag("archive").clickable(onClick = open)
+            .padding(horizontal = 16.dp).heightIn(min = 56.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.width(50.dp), contentAlignment = Alignment.Center) {
+            Icon(Icons.Rounded.Archive, null, tint = colors.primary)
+        }
+        Text(stringResource(R.string.ws_archive), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(R.string.ws_badge, count), style = MaterialTheme.typography.labelLarge, color = colors.primary)
     }
 }
 
@@ -187,16 +235,20 @@ private fun Modifier.previewDrop(drag: FavoriteDrag?, index: Int): Modifier {
 @Composable
 private fun ReorderHandle(rooms: List<Room>, index: Int, actions: Actions) {
     val room = rooms[index]
+    val description = stringResource(R.string.ws_reorder, room.title)
+    val position = stringResource(R.string.ws_position, index + 1, rooms.size)
+    val up = stringResource(R.string.ws_move_up)
+    val down = stringResource(R.string.ws_move_down)
     Box(
         Modifier.size(handleWidth).testTag("reorder-${room.id}").semantics {
-            contentDescription = "Reorder ${room.title}"
-            stateDescription = "${index + 1} of ${rooms.size}"
+            contentDescription = description
+            stateDescription = position
             customActions = buildList {
-                if (index > 0) add(CustomAccessibilityAction("Move up") {
+                if (index > 0) add(CustomAccessibilityAction(up) {
                     actions.moveInList(rooms, index, index - 1)
                     true
                 })
-                if (index < rooms.lastIndex) add(CustomAccessibilityAction("Move down") {
+                if (index < rooms.lastIndex) add(CustomAccessibilityAction(down) {
                     actions.moveInList(rooms, index, index + 1)
                     true
                 })
@@ -322,7 +374,7 @@ private fun ScrollDuringDrag(list: LazyListState, drag: FavoriteDrag?) {
 }
 
 @Composable
-private fun DraggedFavorite(drag: FavoriteDrag, list: LazyListState, formats: ChatTime) {
+private fun DraggedFavorite(drag: FavoriteDrag, list: LazyListState, time: String) {
     val room = drag.rooms[drag.from]
     Surface(
         modifier = Modifier.fillMaxWidth().offset {
@@ -336,7 +388,7 @@ private fun DraggedFavorite(drag: FavoriteDrag, list: LazyListState, formats: Ch
             Box(Modifier.size(handleWidth), contentAlignment = Alignment.Center) {
                 Icon(Icons.Rounded.DragHandle, null, tint = MaterialTheme.colorScheme.primary)
             }
-            RoomRow(room, formats.label(room.latest), favorite = true, withHandle = true)
+            RoomRow(room, time, favorite = true, withHandle = true)
         }
     }
 }
@@ -344,20 +396,21 @@ private fun DraggedFavorite(drag: FavoriteDrag, list: LazyListState, formats: Ch
 @Composable
 private fun EmptyChats(query: String, tab: ChatTab) {
     val (icon, label) = when {
-        query.isNotEmpty() -> Icons.Rounded.SearchOff to "No matching conversations"
-        tab == ChatTab.FAVORITES -> Icons.Rounded.StarOutline to "No favorites yet"
-        tab == ChatTab.UNREAD -> Icons.Rounded.DoneAll to "You’re all caught up"
-        else -> Icons.Rounded.ChatBubbleOutline to "No conversations yet"
+        query.isNotEmpty() -> Icons.Rounded.SearchOff to R.string.ws_no_matches
+        tab == ChatTab.ARCHIVE -> Icons.Rounded.Archive to R.string.ws_empty_archive
+        tab == ChatTab.FAVORITES -> Icons.Rounded.StarOutline to R.string.ws_no_favorites
+        tab == ChatTab.UNREAD -> Icons.Rounded.DoneAll to R.string.ws_caught_up
+        else -> Icons.Rounded.ChatBubbleOutline to R.string.ws_no_chats
     }
     Column(
         Modifier.padding(horizontal = 32.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Icon(icon, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.primary)
-        Text(label, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+        Text(stringResource(label), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
         if (query.isEmpty() && tab == ChatTab.FAVORITES) {
             Text(
-                "Touch and hold a chat on Home to add it here.",
+                stringResource(R.string.ws_favorites_hint),
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
@@ -367,16 +420,19 @@ private fun EmptyChats(query: String, tab: ChatTab) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun RoomRow(room: Room, time: String, favorite: Boolean, withHandle: Boolean, actions: Actions? = null) {
+private fun RoomRow(
+    room: Room, time: String, favorite: Boolean, withHandle: Boolean,
+    actions: Actions? = null, original: Room = room,
+) {
     val haptic = LocalHapticFeedback.current
     val colors = MaterialTheme.colorScheme
     val clicks = if (actions == null) Modifier else Modifier.testTag("room-${room.id}")
         .combinedClickable(
-            onClick = { actions.open(room) },
-            onLongClickLabel = if (favorite) "Remove from favorites" else "Add to favorites",
+            onClick = { actions.open(original) },
+            onLongClickLabel = stringResource(if (favorite) R.string.ws_remove_favorite else R.string.ws_add_favorite),
             onLongClick = {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                actions.toggleFavorite(room)
+                actions.toggleFavorite(original)
             },
         )
     Row(
@@ -384,13 +440,17 @@ private fun RoomRow(room: Room, time: String, favorite: Boolean, withHandle: Boo
             .padding(start = if (withHandle) 0.dp else 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (room.direct || !room.avatarUrl.isNullOrBlank()) {
+        if (room.direct && room.memberId != null && room.id.startsWith('D')) {
+            MemberAvatar(room.title, room.avatarUrl, room.statusEmoji, room.memberActive, "room-${room.id}")
+        } else if (room.direct || !room.avatarUrl.isNullOrBlank()) {
             Avatar(room.title, Modifier.size(50.dp), room.avatarUrl)
         } else {
             Box(
                 Modifier.size(50.dp).background(colors.surfaceVariant, RoundedCornerShape(16.dp)),
                 contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Rounded.Tag, "Channel", Modifier.size(25.dp), tint = colors.onSurfaceVariant) }
+            ) {
+                Icon(Icons.Rounded.Tag, stringResource(R.string.ws_channel), Modifier.size(25.dp), tint = colors.onSurfaceVariant)
+            }
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -399,11 +459,21 @@ private fun RoomRow(room: Room, time: String, favorite: Boolean, withHandle: Boo
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = if (room.hasUnread) FontWeight.Bold else FontWeight.Medium,
                 )
-                if (favorite) Icon(Icons.Rounded.Star, "Favorite", Modifier.size(16.dp), tint = colors.primary)
+                if (favorite) Icon(Icons.Rounded.Star, stringResource(R.string.ws_favorite), Modifier.size(16.dp), tint = colors.primary)
+                when {
+                    room.notifyMode == NotifyMode.MUTED -> Icon(
+                        Icons.Rounded.NotificationsOff, stringResource(R.string.chat_notify_muted),
+                        Modifier.size(16.dp), tint = colors.onSurfaceVariant,
+                    )
+                    room.notifyMode == NotifyMode.MENTIONS && room.mentions == 0 -> Icon(
+                        Icons.Rounded.AlternateEmail, stringResource(R.string.chat_notify_mentions),
+                        Modifier.size(16.dp), tint = colors.onSurfaceVariant,
+                    )
+                }
             }
-            if (room.preview.isNotBlank()) {
+            if (room.hasPreview) {
                 Text(
-                    room.preview, style = MaterialTheme.typography.bodyMedium,
+                    room.localizedPreview(), style = MaterialTheme.typography.bodyMedium,
                     color = if (room.hasUnread) colors.onSurface else colors.onSurfaceVariant,
                     fontWeight = if (room.hasUnread) FontWeight.Medium else FontWeight.Normal,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -426,16 +496,20 @@ private fun RoomRow(room: Room, time: String, favorite: Boolean, withHandle: Boo
 }
 
 @Composable
+private fun badgeText(count: Int, exact: Boolean = true) = stringResource(
+    if (exact && count <= 99) R.string.ws_badge else R.string.ws_badge_plus,
+    minOf(99, count),
+)
+
+@Composable
 private fun UnreadBadge(room: Room) {
     val count = maxOf(room.unread, room.mentions)
-    val text = when {
-        count > 99 -> "99+"
-        !room.unreadExact -> "$count+"
-        else -> count.toString()
-    }
+    val description = pluralStringResource(
+        if (room.unreadExact) R.plurals.ws_unread_count else R.plurals.ws_minimum_unread, count, count,
+    )
     Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
         if (room.mentions > 0) {
-            val label = if (room.mentions == 1) "1 mention" else "${room.mentions} mentions"
+            val label = pluralStringResource(R.plurals.ws_mentions, room.mentions, room.mentions)
             Icon(Icons.Rounded.AlternateEmail, label, Modifier.size(17.dp), tint = MaterialTheme.colorScheme.primary)
         }
         Surface(color = MaterialTheme.colorScheme.primary, shape = CircleShape) {
@@ -445,22 +519,22 @@ private fun UnreadBadge(room: Room) {
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.semantics {
-                        contentDescription = if (room.unreadExact) "$count unread" else "At least $count unread"
-                    },
+                    badgeText(count, room.unreadExact), style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold, modifier = Modifier.semantics { contentDescription = description },
                 )
             }
         }
     }
 }
 
-private class ChatTime(private val today: LocalDate, use24h: Boolean) {
-    private val zone = ZoneId.systemDefault()
-    private val time = DateTimeFormatter.ofPattern(if (use24h) "HH:mm" else "h:mm a")
-    private val weekday = DateTimeFormatter.ofPattern("EEE")
+private class ChatTime(
+    private val today: LocalDate, private val zone: ZoneId, private val locale: Locale,
+    use24h: Boolean, private val yesterday: String,
+) {
+    private val time = DateTimeFormatter.ofPattern(if (use24h) "HH:mm" else "h:mm a", locale)
+    private val weekday = DateTimeFormatter.ofPattern("EEE", locale)
     private fun date(pattern: String) =
-        DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(Locale.getDefault(), pattern))
+        DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, pattern), locale)
     private val shortDate = date("MMMd")
     private val fullDate = date("yMd")
 
@@ -470,7 +544,7 @@ private class ChatTime(private val today: LocalDate, use24h: Boolean) {
         val day = value.toLocalDate()
         return when {
             day == today -> time.format(value)
-            day == today.minusDays(1) -> "Yesterday"
+            day == today.minusDays(1) -> yesterday
             day.isBefore(today) && day.isAfter(today.minusDays(7)) -> weekday.format(value)
             day.year == today.year -> shortDate.format(value)
             else -> fullDate.format(value)

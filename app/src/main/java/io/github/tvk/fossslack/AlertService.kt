@@ -13,10 +13,12 @@ import android.os.PowerManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
+import android.os.LocaleList
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -27,7 +29,7 @@ import kotlinx.coroutines.launch
 
 private const val SERVICE_CHANNEL = "listener"
 private const val ALERT_CHANNEL = "messages"
-private const val SERVICE_ID = 1
+internal const val SERVICE_ID = 1
 internal const val ALERT_ID = 2
 internal const val CONNECTION_ALERT_ID = 3
 private const val CONNECTION_CHANNEL = "connection"
@@ -50,12 +52,21 @@ class AlertService : Service() {
     private val controller get() = (application as FossSlackApp).controller
     private var registered = false
     private val manager get() = requireNotNull(getSystemService(NotificationManager::class.java))
+    private lateinit var locales: LocaleList
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
+        locales = resources.configuration.locales
         startForeground(SERVICE_ID, listenerNotification(this, controller.state.value))
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (locales == newConfig.locales) return
+        locales = newConfig.locales
+        refreshAlertLanguage()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -159,32 +170,61 @@ private fun openApp(context: Context, room: String? = null, thread: String? = nu
 private data class ListenerState(val alerts: Boolean, val live: Boolean, val active: Boolean, val connected: Boolean)
 private fun Screen.listenerState() = ListenerState(alerts, realTime, keepActive, liveInBackground && connected)
 
+/** Rename existing channels without creating unused ones or changing their settings. */
+internal fun Context.refreshAlertLanguage() {
+    val manager = getSystemService(NotificationManager::class.java) ?: return
+    val strings = localized().resources
+    for (channel in manager.notificationChannels) {
+        val label = when (channel.id) {
+            SERVICE_CHANNEL -> R.string.chat_channel_listener
+            ALERT_CHANNEL -> R.string.chat_channel_messages
+            CONNECTION_CHANNEL -> R.string.chat_channel_connection
+            else -> continue
+        }
+        val name = strings.getString(label)
+        if (channel.name != name) {
+            channel.name = name
+            manager.createNotificationChannel(channel)
+        }
+    }
+    if (!manager.areNotificationsEnabled()) return
+    val active = manager.activeNotifications
+    val state = (applicationContext as FossSlackApp).controller.state.value
+    if (state.needsService && active.any { it.id == SERVICE_ID }) {
+        manager.notify(SERVICE_ID, listenerNotification(this, state))
+    }
+    if (state.realTime && state.alerts && !state.connected && active.any { it.id == CONNECTION_ALERT_ID }) {
+        warnDisconnected(this)
+    }
+}
+
 internal fun listenerNotification(context: Context, state: Screen = Screen(alerts = true)): Notification {
+    val strings = context.localized().resources
     val manager = requireNotNull(context.getSystemService(NotificationManager::class.java))
     manager.createNotificationChannel(
-        NotificationChannel(SERVICE_CHANNEL, "Background checks", NotificationManager.IMPORTANCE_LOW)
+        NotificationChannel(SERVICE_CHANNEL, strings.getString(R.string.chat_channel_listener), NotificationManager.IMPORTANCE_LOW)
             .apply { setShowBadge(false) }
     )
     val stop = Intent(context, AlertService::class.java).setAction(AlertService.STOP)
     val auto = Intent(context, AlertService::class.java).setAction(AlertService.AUTO)
     val message = when {
-        state.keepActive -> {
-            val link = if (state.connected) "Connected to Slack" else "Reconnecting to Slack…"
+        state.keepActive || (state.realTime && state.connected) -> {
+            val link = strings.getString(if (state.connected) R.string.chat_connected else R.string.chat_reconnecting)
             when {
-                state.realTime -> "$link · Real-time alerts"
-                state.alerts -> "$link · Background alerts"
+                state.realTime -> strings.getString(R.string.chat_realtime_alerts, link)
+                state.alerts -> strings.getString(R.string.chat_background_alerts, link)
                 else -> link
             }
         }
-        state.realTime && state.connected -> "Connected to Slack · Real-time alerts"
-        state.realTime -> "Connecting to Slack · Checking for missed messages"
-        else -> "Checking for direct messages and mentions"
+        state.realTime -> strings.getString(R.string.chat_checking_missed)
+        else -> strings.getString(R.string.chat_checking_messages)
     }
     return Notification.Builder(context, SERVICE_CHANNEL)
         .setSmallIcon(R.drawable.ic_alert)
         .setCategory(Notification.CATEGORY_SERVICE)
-        .setContentTitle(if (state.keepActive) "Active mode is on" else "FossSlack alerts are on")
+        .setContentTitle(strings.getString(if (state.keepActive) R.string.chat_active_on else R.string.chat_alerts_on))
         .setContentText(message)
+        .setStyle(Notification.BigTextStyle().bigText(message))
         .setContentIntent(openApp(context))
         .setShowWhen(false)
         .setOnlyAlertOnce(true)
@@ -193,13 +233,14 @@ internal fun listenerNotification(context: Context, state: Screen = Screen(alert
             if (state.keepActive) addAction(
                 Notification.Action.Builder(
                     Icon.createWithResource(context, android.R.drawable.ic_menu_revert),
-                    "Use Auto", PendingIntent.getService(context, 1, auto, FLAGS),
+                    strings.getString(R.string.chat_use_auto), PendingIntent.getService(context, 1, auto, FLAGS),
                 ).build()
             )
             if (state.alerts) addAction(
                 Notification.Action.Builder(
                     Icon.createWithResource(context, android.R.drawable.ic_menu_close_clear_cancel),
-                    if (state.keepActive) "Stop all" else "Stop", PendingIntent.getService(context, 0, stop, FLAGS),
+                    strings.getString(if (state.keepActive) R.string.chat_stop_all else R.string.chat_stop),
+                    PendingIntent.getService(context, 0, stop, FLAGS),
                 ).build()
             )
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -215,16 +256,20 @@ fun postAlert(context: Context, room: Room, message: Message) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
         context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
     ) return
+    val strings = context.localized().resources
     manager.createNotificationChannel(
-        NotificationChannel(ALERT_CHANNEL, "Direct messages and mentions", NotificationManager.IMPORTANCE_DEFAULT)
+        NotificationChannel(ALERT_CHANNEL, strings.getString(R.string.chat_channel_messages), NotificationManager.IMPORTANCE_DEFAULT)
     )
+    val newMessage = strings.getString(R.string.chat_new_message)
     val generic = Notification.Builder(context, ALERT_CHANNEL)
         .setSmallIcon(R.drawable.ic_alert)
-        .setContentTitle("FossSlack")
-        .setContentText("New message")
+        .setContentTitle(strings.getString(R.string.app_name))
+        .setContentText(newMessage)
         .build()
-    val title = if (room.direct) message.author else "${message.author} in #${room.title}"
-    val preview = message.text.lineSequence().firstOrNull().orEmpty().take(160).ifBlank { "New message" }
+    val title = if (room.direct) message.author else strings.getString(R.string.chat_channel_message, message.author, room.title)
+    val preview = message.text.lineSequence().firstOrNull().orEmpty().take(160).ifBlank {
+        if (message.text.isBlank() && message.images.isEmpty()) strings.getString(R.string.chat_attachment) else newMessage
+    }
     val alert = Notification.Builder(context, ALERT_CHANNEL)
         .setSmallIcon(R.drawable.ic_alert)
         .setCategory(Notification.CATEGORY_MESSAGE)
@@ -247,13 +292,16 @@ internal fun warnDisconnected(context: Context) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
         context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
     ) return
+    val strings = context.localized().resources
     manager.createNotificationChannel(
-        NotificationChannel(CONNECTION_CHANNEL, "Connection warnings", NotificationManager.IMPORTANCE_HIGH)
+        NotificationChannel(CONNECTION_CHANNEL, strings.getString(R.string.chat_channel_connection), NotificationManager.IMPORTANCE_HIGH)
     )
+    val message = strings.getString(R.string.chat_offline)
     val warning = Notification.Builder(context, CONNECTION_CHANNEL)
         .setSmallIcon(R.drawable.ic_alert)
-        .setContentTitle("Slack connection lost")
-        .setContentText("Offline for 30 seconds. Real-time alerts may be delayed. Retrying…")
+        .setContentTitle(strings.getString(R.string.chat_connection_lost))
+        .setContentText(message)
+        .setStyle(Notification.BigTextStyle().bigText(message))
         .setContentIntent(openApp(context))
         .setCategory(Notification.CATEGORY_ERROR)
         .setOnlyAlertOnce(true)

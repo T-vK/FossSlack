@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ws_archive">Archive</string>
+    <string name="ws_empty_archive">The archive is empty</string>
+    <!-- Workspace and profile -->
+    <string name="ws_profile">Profile and availability</string>
+    <string name="ws_search">Search</string>
+    <string name="ws_more">More options</string>
+    <string name="ws_new_message">New message</string>
+    <string name="ws_refresh">Refresh</string>
+    <string name="ws_account">Account and alerts</string>
+    <string name="ws_edit_status">Edit status</string>
+    <string name="ws_status_scheduled">Status scheduled</string>
+    <string name="ws_set_status">Set a status</string>
+    <string name="ws_active">Active</string>
+    <string name="ws_away">Away</string>
+    <string name="ws_auto">Auto</string>
+    <string name="ws_checking_availability">Checking availability</string>
+    <string name="ws_availability">Availability</string>
+    <string name="ws_availability_hint">Auto lets Slack set your availability. Active sends periodic activity even in the background. It requires a persistent notification and can use more battery. Slack controls the availability dot.</string>
+    <string name="ws_team_availability">%1$s · %2$s</string>
+    <string name="ws_close_profile">Close profile</string>
+    <string name="ws_manage_status">Manage scheduled status</string>
+    <string name="ws_choose_emoji">Choose an emoji and a clear time</string>
+    <string name="ws_clear_search">Clear search</string>
+    <string name="ws_new_dm">New direct message</string>
+    <string name="ws_search_people">Search people</string>
+    <string name="ws_no_people">No matching people</string>
+    <string name="ws_you">You</string>
+
+    <!-- Conversations and favorites -->
+    <string name="ws_home">Home</string>
+    <string name="ws_unread">Unread</string>
+    <string name="ws_favorites">Favorites</string>
+    <string name="ws_clear_to_reorder">Clear search to reorder favorites.</string>
+    <string name="ws_reorder">Reorder %1$s</string>
+    <string name="ws_position">%1$d of %2$d</string>
+    <string name="ws_move_up">Move up</string>
+    <string name="ws_move_down">Move down</string>
+    <string name="ws_no_matches">No matching conversations</string>
+    <string name="ws_no_favorites">No favorites yet</string>
+    <string name="ws_caught_up">You’re all caught up</string>
+    <string name="ws_no_chats">No conversations yet</string>
+    <string name="ws_favorites_hint">Touch and hold a chat on Home to add it here.</string>
+    <string name="ws_remove_favorite">Remove from favorites</string>
+    <string name="ws_add_favorite">Add to favorites</string>
+    <string name="ws_channel">Channel</string>
+    <string name="ws_favorite">Favorite</string>
+    <string name="ws_badge">%1$d</string>
+    <string name="ws_badge_plus">%1$d+</string>
+    <plurals name="ws_mentions">
+        <item quantity="one">%1$d mention</item>
+        <item quantity="other">%1$d mentions</item>
+    </plurals>
+    <plurals name="ws_unread_count">
+        <item quantity="one">%1$d unread</item>
+        <item quantity="other">%1$d unread</item>
+    </plurals>
+    <plurals name="ws_minimum_unread">
+        <item quantity="one">At least %1$d unread</item>
+        <item quantity="other">At least %1$d unread</item>
+    </plurals>
+    <string name="ws_yesterday">Yesterday</string>
+
+    <!-- Account and alerts -->
+    <string name="ws_theme">Theme</string>
+    <string name="ws_bright">Bright</string>
+    <string name="ws_dark">Dark</string>
+    <string name="ws_system">System</string>
+    <string name="ws_background_alerts">Background alerts</string>
+    <string name="ws_background_hint">Check for direct messages and mentions in the background. A persistent notification shows when checks are running.</string>
+    <string name="ws_live_alerts">Real-time alerts</string>
+    <string name="ws_live_hint">Keep a live connection for direct messages and mentions. Warn after 30 seconds offline. This turns on background alerts and can use substantially more battery.</string>
+    <string name="ws_connected">Connected to Slack</string>
+    <string name="ws_connecting">Connecting to Slack…</string>
+    <string name="ws_battery_exempt">Battery optimization is off for FossSlack.</string>
+    <string name="ws_battery_manual">In Android settings, allow unrestricted battery use for FossSlack.</string>
+    <string name="ws_battery_hint">Android can pause alerts while the screen is off. Allow unrestricted battery use for faster delivery.</string>
+    <string name="ws_allow_battery">Allow unrestricted battery use</string>
+    <string name="ws_sign_out">Sign out</string>
+    <string name="ws_sign_out_question">Sign out of %1$s?</string>
+    <string name="ws_sign_out_effect">FossSlack will stop checking for messages on this device.</string>
+    <string name="ws_cancel">Cancel</string>
+</resources>

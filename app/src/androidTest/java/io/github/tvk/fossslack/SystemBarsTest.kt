@@ -66,24 +66,27 @@ class SystemBarsTest {
         }
     }
 
-    @Test fun signInUsesDarkIconsAndAllowsScreenshotsThenRestoresNativeTheme() {
-        ui.onNodeWithTag("login").assertExists()
+    @Test fun signInUsesDarkIconsAndAllowsScreenshotsThenRestoresDarkTheme() {
         val scenario = ui.activityRule.scenario
-        scenario.onActivity { activity ->
-            assertBars(activity, nativeLightTheme(activity))
-            // Reproduce entry from dark mode even when CI uses a light emulator.
-            val bars = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
-            bars.isAppearanceLightStatusBars = false
-            bars.isAppearanceLightNavigationBars = false
+        val app = ui.activity.application
+        val original = ThemePreference(app).mode
+        try {
+            // Exercise a real saved preference, independently of the device theme.
+            scenario.onActivity { ThemePreference(app).select(ThemeMode.DARK) }
+            scenario.recreate()
+            ui.onNodeWithTag("login").assertExists()
+            scenario.onActivity { assertBars(it, false) }
+            ui.onNodeWithTag("login").performClick()
+            ui.onNodeWithTag("workspace").assertExists()
+            scenario.onActivity { activity ->
+                assertBars(activity, true)
+                activity.onBackPressedDispatcher.onBackPressed()
+            }
+            ui.onNodeWithTag("login").assertExists()
+            scenario.onActivity { assertBars(it, false) }
+        } finally {
+            scenario.onActivity { ThemePreference(app).select(original) }
         }
-        ui.onNodeWithTag("login").performClick()
-        ui.onNodeWithTag("workspace").assertExists()
-        scenario.onActivity { activity ->
-            assertBars(activity, true)
-            activity.onBackPressedDispatcher.onBackPressed()
-        }
-        ui.onNodeWithTag("login").assertExists()
-        scenario.onActivity { assertBars(it, nativeLightTheme(it)) }
     }
 
     private fun nativeLightTheme(activity: MainActivity): Boolean =

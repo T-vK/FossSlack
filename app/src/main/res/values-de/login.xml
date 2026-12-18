@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="login_intro">Gib ein, was FossSlack für dich bei Slack ausfüllen soll. Lass die Felder leer, um dich direkt auf der Slack-Website anzumelden.</string>
+    <string name="login_email">E-Mail-Adresse (optional)</string>
+    <string name="login_email_invalid">Gib eine gültige E-Mail-Adresse ein.</string>
+    <string name="login_password">Passwort (optional)</string>
+    <string name="login_saved_password">Gespeichertes Passwort</string>
+    <string name="login_skip_password">Ohne gespeichertes Passwort fortfahren</string>
+    <string name="login_replace_hint">Gib ein neues Passwort ein oder tippe auf ×, um ohne das gespeicherte Passwort fortzufahren.</string>
+    <string name="login_save_details">Workspace und E-Mail-Adresse nach erfolgreicher Anmeldung auf diesem Gerät speichern.</string>
+    <string name="login_save_password">Workspace, E-Mail-Adresse und Passwort nach erfolgreicher Anmeldung auf diesem Gerät speichern.</string>
+    <string name="login_switch_account">Konto wechseln</string>
+    <string name="login_saved_accounts">Gespeicherte Konten</string>
+    <string name="login_other">Anderes Konto verwenden</string>
+    <string name="login_forget">Entfernen</string>
+    <string name="login_forget_description">%1$s bei %2$s entfernen</string>
+    <string name="login_forget_title">Dieses Konto entfernen?</string>
+    <string name="login_forget_explain">Die gespeicherten Anmeldedaten für %1$s bei %2$s von diesem Gerät entfernen? Dein Slack-Konto bleibt bestehen.</string>
+    <string name="login_forget_all">Alle gespeicherten Konten entfernen</string>
+    <string name="login_confirm_forget_all">Alle gespeicherten Anmeldedaten von diesem Gerät entfernen? Deine Slack-Konten bleiben bestehen.</string>
+    <string name="login_save_failed">Du bist angemeldet. FossSlack konnte deine Anmeldedaten nicht speichern.</string>
+    <string name="login_accounts_unavailable">FossSlack konnte die gespeicherten Anmeldedaten nicht lesen. Du kannst sie erneut eingeben.</string>
+    <string name="login_fill_help">Falls Slack nach einem Code oder einer Bestätigung fragt, erledige diesen Schritt auf der Slack-Seite.</string>
+</resources>

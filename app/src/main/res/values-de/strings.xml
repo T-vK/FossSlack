@@ -1,0 +1,25 @@
+<resources>
+    <string name="language">Sprache</string>
+    <string name="follow_system">Systemsprache</string>
+    <string name="own_preview">Du: %1$s</string>
+    <string name="cancel">Abbrechen</string>
+    <string name="error_session">Deine Slack-Sitzung ist abgelaufen. Melde dich erneut an.</string>
+    <string name="error_slow">Slack hat die Anzahl der Anfragen begrenzt. Wir versuchen es gleich erneut.</string>
+    <string name="error_offline">Slack ist nicht erreichbar. Prüfe deine Verbindung.</string>
+    <string name="error_denied">Slack erlaubt diese Aktion in deinem Workspace nicht.</string>
+    <string name="error_invalid_status">Prüfe deinen Statustext und dein Emoji.</string>
+    <string name="error_schedule">Android konnte den Status nicht planen. Versuche es erneut.</string>
+    <string name="error_too_long">Die Nachricht ist zu lang. Kürze sie und versuche es erneut.</string>
+    <string name="error_failed">Slack konnte die Anfrage nicht abschließen (%1$s).</string>
+    <string name="error_thread">Dieser Thread ist nicht mehr verfügbar.</string>
+    <string name="error_room">Du hast keinen Zugriff mehr auf diese Unterhaltung.</string>
+    <string name="error_cancel">Der geplante Status konnte nicht abgebrochen werden.</string>
+    <string name="error_workspace">Der gespeicherte Workspace konnte nicht geöffnet werden. Melde dich erneut an.</string>
+    <string name="error_keystore">Deine Sitzung konnte nicht im Schlüsselspeicher des Geräts gespeichert werden.</string>
+    <string name="error_permissions">Erlaube Benachrichtigungen in den Android-Einstellungen, um den Modus „Aktiv“ oder Hintergrundbenachrichtigungen zu nutzen.</string>
+    <string name="error_channel">Erlaube in den Android-Einstellungen die Benachrichtigung für Hintergrundprüfungen von FossSlack.</string>
+    <string name="error_service">Android konnte den Hintergrunddienst nicht starten. Versuche es erneut, während FossSlack geöffnet ist.</string>
+    <string name="error_external">Diese Anmeldung verlässt slack.com. Verwende die Anmeldung per E-Mail von Slack.</string>
+    <string name="error_reload">Slack ist nicht erreichbar. Prüfe die Verbindung und lade die Seite neu.</string>
+    <string name="error_open">Slack hat noch keinen Workspace geöffnet. Wähle einen aus oder lade die Seite neu.</string>
+</resources>

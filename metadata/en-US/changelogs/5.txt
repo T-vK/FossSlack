@@ -1,0 +1,5 @@
+• Switch accounts from ⋮. Enter workspace, email and password on one screen. Saving details on this phone is optional.
+• Archive shows muted chats. Mentions-only channels stay in Home, where only mentions move them up or count as unread.
+• See status and availability on photos. Tap yours to choose Active, Away or Auto.
+• Choose English, German, French, Spanish or the system language.
+• Use workspace status suggestions, translated defaults and end-of-day clearing.

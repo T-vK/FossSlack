@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -92,11 +93,13 @@ private fun AccountScreen(state: Screen, actions: Actions, appearance: ThemePref
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            problem, Modifier.weight(1f).padding(vertical = 8.dp),
+                            if (problem.code == null) stringResource(problem.resource)
+                            else stringResource(problem.resource, problem.code),
+                            Modifier.weight(1f).padding(vertical = 8.dp),
                             style = MaterialTheme.typography.bodyMedium,
                             maxLines = 4, overflow = TextOverflow.Ellipsis,
                         )
-                        Tool("dismiss-error", "Dismiss error", Icons.Rounded.Close, actions::dismissError)
+                        Tool("dismiss-error", stringResource(R.string.chat_dismiss_error), Icons.Rounded.Close, actions::dismissError)
                     }
                 }
             }
@@ -137,10 +140,10 @@ private fun Welcome(login: () -> Unit) {
     ) {
         Icon(painterResource(R.drawable.ic_logo), null, Modifier.size(88.dp), tint = Color.Unspecified)
         Spacer(Modifier.height(20.dp))
-        Text("FossSlack", fontSize = 42.sp, lineHeight = 48.sp, letterSpacing = (-1.6).sp, fontWeight = FontWeight.Bold)
+        Text(stringResource(R.string.app_name), fontSize = 42.sp, lineHeight = 48.sp, letterSpacing = (-1.6).sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(12.dp))
         Text(
-            "Your channels, direct messages and mentions in one lightweight Slack client.",
+            stringResource(R.string.chat_welcome),
             style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(40.dp))
@@ -149,15 +152,17 @@ private fun Welcome(login: () -> Unit) {
             modifier = Modifier.testTag("login").fillMaxWidth().heightIn(min = 56.dp),
             shape = RoundedCornerShape(18.dp),
         ) {
-            Text("Sign in with Slack", style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.chat_sign_in_with_slack), style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.width(10.dp))
             Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, Modifier.size(20.dp))
         }
         Spacer(Modifier.height(16.dp))
         Text(
-            "Sign in on Slack’s website. FossSlack is an independent open-source app.",
+            stringResource(R.string.chat_sign_in_notice),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        Spacer(Modifier.height(24.dp))
+        LanguagePicker()
     }
 }
 
@@ -167,12 +172,15 @@ internal fun Tool(tag: String, description: String, image: ImageVector, action: 
 }
 
 @Composable
-internal fun Bar(title: String, back: () -> Unit, refresh: (() -> Unit)? = null, subtitle: String? = null) {
+internal fun Bar(
+    title: String, back: () -> Unit, refresh: (() -> Unit)? = null, subtitle: String? = null,
+    extraAction: (@Composable () -> Unit)? = null,
+) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Tool("back", "Back", Icons.AutoMirrored.Rounded.ArrowBack, back)
+        Tool("back", stringResource(R.string.chat_back), Icons.AutoMirrored.Rounded.ArrowBack, back)
         Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
             Text(
                 title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
@@ -183,13 +191,14 @@ internal fun Bar(title: String, back: () -> Unit, refresh: (() -> Unit)? = null,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
-        if (refresh != null) Tool("refresh", "Refresh", Icons.Rounded.Refresh, refresh)
+        extraAction?.invoke()
+        if (refresh != null) Tool("refresh", stringResource(R.string.chat_refresh), Icons.Rounded.Refresh, refresh)
     }
 }
 
 @Composable
 internal fun Avatar(
-    name: String, modifier: Modifier = Modifier, url: String? = null, showInitials: Boolean = true,
+    name: String, modifier: Modifier = Modifier, url: String? = null,
 ) {
     val palette = MaterialTheme.colorScheme
     val pictures = LocalPictures.current
@@ -206,7 +215,7 @@ internal fun Avatar(
         val photo = bitmap
         if (photo != null) {
             Image(photo.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        } else if (showInitials) {
+        } else {
             val initials = remember(name) {
                 val parts = name.trim().ifEmpty { "?" }.split(Regex("\\s+"))
                 listOfNotNull(parts.first(), parts.last().takeIf { parts.size > 1 })

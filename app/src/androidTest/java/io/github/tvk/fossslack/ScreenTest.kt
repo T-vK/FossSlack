@@ -130,6 +130,7 @@ class ScreenTest {
         show(Screen(checkingLogin = false))
         ui.onNodeWithTag("login").performClick()
         ui.runOnIdle { assertEquals(workspace, screen) }
+        ui.onNodeWithTag("archive").assertDoesNotExist()
         ui.onNodeWithTag("profile").assertIsDisplayed()
         ui.onNodeWithText("Example").assertDoesNotExist()
         ui.onNodeWithTag("more").performClick()
@@ -145,6 +146,59 @@ class ScreenTest {
         ui.runOnIdle { assertEquals(dm, screen.room) }
         ui.onNodeWithTag("back").performClick()
         ui.onNodeWithTag("room-D1").assertIsDisplayed()
+    }
+
+    @Test fun archiveContainsMutedAndMentionsChatsAndPreservesSearchAcrossConversationNavigation() {
+        val muted = dm.copy(slackNotifyMode = NotifyMode.MUTED, unread = 6, latest = "4.000001")
+        val mentions = channel.copy(slackNotifyMode = NotifyMode.MENTIONS, mentions = 0, latest = "5.000001")
+        val normal = Room("C3", "general", false, latest = "3.000001")
+        show(workspace.copy(
+            inbox = workspace.inbox!!.copy(rooms = listOf(muted, mentions, normal)),
+            favorites = setOf("D1", "C2"), favoriteOrder = listOf("D1", "C2"),
+        ))
+        val archive = ui.onNodeWithTag("archive").assertTextContains("2")
+        val first = ui.onNodeWithTag("room-C3").fetchSemanticsNode().boundsInRoot
+        assertTrue(archive.fetchSemanticsNode().boundsInRoot.bottom <= first.top)
+        ui.onNodeWithTag("room-D1").assertDoesNotExist()
+        ui.onNodeWithTag("room-C2").assertContentDescriptionContains("Mentions only")
+        ui.onNodeWithTag("unread-chats", useUnmergedTree = true).assertDoesNotExist()
+        archive.performClick()
+        ui.onNodeWithTag("room-C3").assertDoesNotExist()
+        ui.onNodeWithTag("room-C2").assertTextContains("2")
+        ui.onNodeWithTag("room-D1").assertTextContains("6").assertContentDescriptionContains("Muted")
+        ui.onNodeWithTag("archive-search").performTextInput("sam")
+        ui.onNodeWithTag("room-C2").assertDoesNotExist()
+        ui.onNodeWithTag("room-D1").performClick()
+        ui.runOnIdle { assertEquals(muted, screen.room) }
+        ui.onNodeWithTag("back").performClick()
+        ui.onNodeWithTag("archive-search").assertTextContains("sam")
+        ui.onNodeWithTag("back").performClick()
+        ui.onNodeWithTag("archive").assertTextContains("2")
+        ui.onNodeWithTag("favorites").performClick()
+        ui.onNodeWithTag("room-D1").assertContentDescriptionContains("Muted")
+        ui.onNodeWithTag("unread-D1", useUnmergedTree = true).assertDoesNotExist()
+        ui.onNodeWithTag("reorder-D1").assertIsDisplayed()
+    }
+
+    @Test fun ordinaryTrafficCannotBumpAMentionsOnlyChannelOrIncreaseTheUnreadCount() {
+        val direct = dm.copy(latest = "20.000001")
+        val quiet = channel.copy(
+            slackNotifyMode = NotifyMode.MENTIONS, mentions = 0, latest = "30.000001", lastMention = "10.000001",
+        )
+        val inbox = workspace.inbox!!.copy(rooms = listOf(quiet, direct))
+        show(workspace.copy(inbox = inbox))
+        fun top(tag: String) = ui.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot.top
+        assertTrue(top("room-D1") < top("room-C2"))
+        ui.onNodeWithTag("unread").performClick()
+        ui.onNodeWithTag("room-C2").assertDoesNotExist()
+        val mentioned = quiet.copy(unread = 11, mentions = 1, lastMention = "31.000001", latest = "45.000001")
+        ui.runOnIdle { screen = screen.copy(inbox = inbox.copy(rooms = listOf(mentioned, direct))) }
+        ui.onNodeWithTag("unread-chats", useUnmergedTree = true).assertTextEquals("1")
+        ui.onNodeWithTag("room-C2").assertTextContains("1")
+        ui.onNodeWithTag("home").performClick()
+        assertTrue(top("room-C2") < top("room-D1"))
+        ui.onNodeWithTag("room-C2").performClick()
+        ui.runOnIdle { assertEquals(mentioned, screen.room) }
     }
 
     @Test fun mixedChatListUsesFullTimestampPreviewsAndUnreadBounds() {
@@ -305,7 +359,28 @@ class ScreenTest {
         ui.runOnIdle { assertTrue(screen.favorites.isEmpty()) }
     }
 
-    @Test fun statusBadgeStaysCenteredOnThePhotoWithoutClippingAtLargeFontSizes() {
+    private fun assertCornerBadges(tag: String) {
+        fun bounds(suffix: String) = ui.onNodeWithTag("$tag-$suffix", useUnmergedTree = true)
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val photo = bounds("photo")
+        val status = bounds("status")
+        val availability = bounds("availability")
+        val dot = bounds("dot")
+        val density = ui.activity.resources.displayMetrics.density
+        assertEquals(20f * density, status.width, 1f)
+        assertEquals(status.width, status.height, 0f)
+        assertEquals(status.size, availability.size)
+        assertEquals(status.center.y, availability.center.y, 0f)
+        assertEquals(photo.center.x - status.center.x, availability.center.x - photo.center.x, 1f)
+        assertTrue(status.right < photo.center.x && availability.left > photo.center.x)
+        assertTrue(status.top > photo.center.y && status.center.y < photo.bottom)
+        assertEquals(15f * density, dot.width, 1f)
+        assertEquals(dot.width, dot.height, 0f)
+        assertEquals(availability.center.x, dot.center.x, 1f)
+        assertEquals(availability.center.y, dot.center.y, 1f)
+    }
+
+    @Test fun profileBadgesShareTheBottomCornersWithoutClippingAtLargeFontSizes() {
         screen = workspace.copy(status = ProfileStatus("Focus", ":headphones:"))
         var scale by mutableStateOf(1f)
         ui.setContent {
@@ -318,7 +393,7 @@ class ScreenTest {
             ui.runOnIdle { scale = fontScale }
             ui.onNodeWithText("Example", useUnmergedTree = true).assertDoesNotExist()
             ui.onNodeWithText("Focus", useUnmergedTree = true).assertDoesNotExist()
-            val photo = ui.onNodeWithTag("profile-photo", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            assertCornerBadges("profile")
             val badge = ui.onNodeWithTag("profile-status", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             val node = ui.onNodeWithText("🎧", useUnmergedTree = true).assertIsDisplayed()
             val glyph = node.fetchSemanticsNode().boundsInRoot
@@ -326,12 +401,8 @@ class ScreenTest {
             node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
             val layout = results.single()
             with(layout.layoutInput.density) {
-                assertEquals(28.dp.toPx(), badge.width, 1f)
-                assertEquals(28.dp.toPx(), badge.height, 1f)
-                assertEquals(18.dp.toPx(), layout.layoutInput.style.fontSize.toPx(), 1f)
+                assertEquals(15.dp.toPx(), layout.layoutInput.style.fontSize.toPx(), 1f)
             }
-            assertEquals(photo.center.x, badge.center.x, 1f)
-            assertEquals(photo.center.y, badge.center.y, 1f)
             assertEquals(badge.center.x, glyph.center.x, 1f)
             assertEquals(badge.center.y, glyph.center.y, 1f)
             assertEquals(1, layout.lineCount)
@@ -345,8 +416,33 @@ class ScreenTest {
         ui.onNodeWithText("Example · Active").performScrollTo().assertIsDisplayed()
         ui.onNodeWithTag("edit-status").performScrollTo().assertIsDisplayed()
             .assertTextContains("Focus").assertContentDescriptionContains(":headphones:")
-        ui.onNode(hasTestTag("profile-status") and hasAnyAncestor(isDialog()), useUnmergedTree = true)
-            .assertDoesNotExist()
+        ui.onNodeWithTag("profile-menu-status", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test fun directChatBadgesReflectKnownMemberStateAndIgnoreGroupsAndChannels() {
+        val sam = dm.copy(memberId = "U3", statusEmoji = ":house:", memberActive = true)
+        val group = sam.copy(id = "G4", title = "Group", memberId = null)
+        val ordinary = channel.copy(statusEmoji = ":house:", memberActive = true)
+        val inbox = workspace.inbox!!.copy(rooms = listOf(sam, group, ordinary))
+        show(workspace.copy(inbox = inbox))
+        assertCornerBadges("room-D1")
+        ui.onNodeWithTag("room-D1").assertContentDescriptionContains(":house:").assertContentDescriptionContains("Active")
+        for (id in listOf("G4", "C2")) {
+            ui.onNodeWithTag("room-$id").assertIsDisplayed()
+            ui.onNodeWithTag("room-$id-status", useUnmergedTree = true).assertDoesNotExist()
+            ui.onNodeWithTag("room-$id-availability", useUnmergedTree = true).assertDoesNotExist()
+        }
+        fun change(room: Room) = ui.runOnIdle { screen = screen.copy(inbox = inbox.copy(rooms = listOf(room))) }
+        change(sam.copy(memberActive = false))
+        assertCornerBadges("room-D1")
+        ui.onNodeWithTag("room-D1").assertContentDescriptionContains("Away")
+        change(sam.copy(memberActive = null))
+        ui.onNodeWithTag("room-D1-availability", useUnmergedTree = true).assertDoesNotExist()
+        ui.onNodeWithTag("room-D1-status", useUnmergedTree = true).assertIsDisplayed()
+        change(sam.copy(statusEmoji = ""))
+        ui.onNodeWithTag("room-D1-status", useUnmergedTree = true).assertDoesNotExist()
+        ui.onNodeWithTag("room-D1").assertContentDescriptionContains("Active").performClick()
+        ui.runOnIdle { assertEquals(sam.copy(statusEmoji = ""), screen.room) }
     }
 
     @Test fun initialProfileChecksAvailabilityUntilSlackReportsActiveOrAway() {
@@ -495,11 +591,11 @@ class ScreenTest {
         ui.onNodeWithTag("send").assertIsNotEnabled()
         ui.runOnIdle {
             assertEquals(listOf("One message"), sent)
-            screen = screen.copy(sending = false, error = "Could not send")
+            screen = screen.copy(sending = false, error = UiError(R.string.error_offline))
         }
-        ui.onNodeWithText("Could not send").assertIsDisplayed()
+        ui.onNodeWithText(ui.activity.getString(R.string.error_offline)).assertIsDisplayed()
         ui.onNodeWithTag("dismiss-error").performClick()
-        ui.onNodeWithText("Could not send").assertDoesNotExist()
+        ui.onNodeWithText(ui.activity.getString(R.string.error_offline)).assertDoesNotExist()
         ui.onNodeWithTag("draft").assertTextEquals("One message")
         ui.onNodeWithTag("send").assertIsEnabled()
     }
@@ -522,7 +618,7 @@ class ScreenTest {
         ui.onNodeWithText("Message 79").assertIsDisplayed()
     }
 
-    @Test fun activeSelectionIsSharedAcrossMenusWithoutOverridingTheSlackDot() {
+    @Test fun activeSelectionStaysInTheProfileWithoutOverridingTheSlackDot() {
         show(workspace.copy(inbox = workspace.inbox!!.copy(active = false)))
         ui.onNodeWithTag("profile").performClick()
         ui.onNodeWithTag("profile-presence-auto").performScrollTo().assertIsSelected()
@@ -533,8 +629,14 @@ class ScreenTest {
         ui.onNodeWithTag("profile").assertContentDescriptionContains("Away")
         ui.onNodeWithTag("more").performClick()
         ui.onNodeWithTag("account").performClick()
-        ui.onNodeWithTag("presence-active").performScrollTo().assertIsSelected()
-        ui.onNodeWithTag("presence-auto").performClick().assertIsSelected()
+        ui.onNodeWithTag("alerts").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText(ui.activity.getString(R.string.ws_availability)).assertDoesNotExist()
+        ui.onNodeWithTag("presence").assertDoesNotExist()
+        ui.onNodeWithTag("profile-presence").assertDoesNotExist()
+        ui.onNodeWithTag("back").performClick()
+        ui.onNodeWithTag("profile").performClick()
+        ui.onNodeWithTag("profile-presence-active").performScrollTo().assertIsSelected()
+        ui.onNodeWithTag("profile-presence-auto").performClick().assertIsSelected()
         ui.runOnIdle {
             assertEquals(listOf(Presence.ACTIVE, Presence.AUTO), presenceChoices)
             assertEquals(false, screen.keepActive)
@@ -543,17 +645,19 @@ class ScreenTest {
 
     @Test fun changeAvailabilityAndAlertsAndConfirmSignOut() {
         show()
-        ui.onNodeWithTag("more").performClick()
-        ui.onNodeWithTag("account").performClick()
-        ui.onNodeWithTag("presence-auto").performScrollTo().assertIsSelected()
-        ui.onNodeWithTag("presence-active").performClick().assertIsSelected()
-        ui.onNodeWithTag("presence-away").performClick().assertIsSelected()
+        ui.onNodeWithTag("profile").performClick()
+        ui.onNodeWithTag("profile-presence-auto").performScrollTo().assertIsSelected()
+        ui.onNodeWithTag("profile-presence-active").performClick().assertIsSelected()
+        ui.onNodeWithTag("profile-presence-away").performClick().assertIsSelected()
         ui.runOnIdle { assertEquals(Presence.AWAY, screen.inbox!!.presence) }
-        ui.onNodeWithTag("presence-auto").performClick().assertIsSelected()
+        ui.onNodeWithTag("profile-presence-auto").performClick().assertIsSelected()
         ui.runOnIdle {
             assertEquals(Presence.AUTO, screen.inbox!!.presence)
             assertEquals(listOf(Presence.ACTIVE, Presence.AWAY, Presence.AUTO), presenceChoices)
         }
+        ui.onNodeWithTag("dismiss-profile").performScrollTo().performClick()
+        ui.onNodeWithTag("more").performClick()
+        ui.onNodeWithTag("account").performClick()
         ui.onNodeWithTag("alerts").performScrollTo().assertIsOff().performClick()
         ui.runOnIdle { assertTrue(screen.alerts) }
         ui.onNodeWithTag("logout").performScrollTo().performClick()
@@ -575,6 +679,23 @@ class ScreenTest {
         ui.onNodeWithTag("connection-state").assertTextContains("Connected to Slack")
         ui.onNodeWithTag("real-time").performScrollTo().assertIsOn().performClick()
         ui.onNodeWithTag("connection-state").assertDoesNotExist()
+    }
+
+    @Test fun loadingWorkspaceSuggestionsNeverReplacesAPartiallyEditedStatus() {
+        show(workspace.copy(loadingPresets = true))
+        openStatus()
+        ui.onNodeWithTag("preset-calendar").assertDoesNotExist()
+        ui.onNodeWithTag("status-text").performTextReplacement("Planning next week")
+        ui.runOnIdle {
+            screen = screen.copy(loadingPresets = false, statusPresets = listOf(
+                StatusPreset("On a site visit", ":office:", 3600),
+                StatusPreset("Visiting another desk", ":office:", 0),
+            ))
+        }
+        ui.onNodeWithTag("workspace-preset-0").performScrollTo().assertTextContains("On a site visit")
+        ui.onNodeWithTag("workspace-preset-1").performScrollTo().assertTextContains("Visiting another desk")
+        ui.onNodeWithTag("preset-house").assertDoesNotExist()
+        ui.onNodeWithTag("status-text").assertTextContains("Planning next week")
     }
 
     @Test fun statusPresetSupportsCustomDurationAndClearing() {
@@ -677,8 +798,8 @@ class ScreenTest {
         ui.runOnIdle { screen = screen.copy(status = ProfileStatus("Original")) }
         ui.onNodeWithTag("status-text").assertTextContains("Writing")
         ui.onNodeWithTag("save-status").performClick().assertIsNotEnabled()
-        ui.runOnIdle { screen = screen.copy(error = "Status failed", savingStatus = false) }
-        ui.onNodeWithText("Status failed").assertIsDisplayed()
+        ui.runOnIdle { screen = screen.copy(error = UiError(R.string.error_invalid_status), savingStatus = false) }
+        ui.onNodeWithText(ui.activity.getString(R.string.error_invalid_status)).assertIsDisplayed()
         ui.onNodeWithTag("status-text").assertTextContains("Writing")
         ui.onNodeWithTag("save-status").assertIsEnabled()
     }

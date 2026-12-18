@@ -16,7 +16,8 @@ internal class SlackRpc(
     private val client = client.newBuilder().callTimeout(25, TimeUnit.SECONDS)
         .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
     private val methods = setOf(
-        "auth.test", "users.list", "users.profile.get", "users.profile.set", "users.conversations", "users.getPresence", "users.setPresence",
+        "auth.test", "team.prefs.get", "client.userBoot", "users.list", "users.profile.get", "users.profile.set",
+        "users.conversations", "users.getPresence", "users.setPresence", "users.prefs.get",
         "client.counts", "conversations.open", "conversations.info", "conversations.history", "conversations.replies", "conversations.mark", "emoji.list", "chat.postMessage",
     )
     override suspend fun call(method: String, args: Map<String, String>): JsonObject = withContext(Dispatchers.IO) {
@@ -31,7 +32,11 @@ internal class SlackRpc(
             .header("User-Agent", "FossSlack/Android")
             .post(form).build()
         try {
-            client.newCall(request).execute().use { response ->
+            val call = client.newCall(request)
+            // Optional preferences overlap the directory fetch. Bound the wait
+            // if only this endpoint is unresponsive.
+            if (method == "users.prefs.get") call.timeout().timeout(4, TimeUnit.SECONDS)
+            call.execute().use { response ->
                 when (response.code) {
                     429 -> throw SlackError("ratelimited", response.header("Retry-After")?.toIntOrNull() ?: 60)
                     401 -> throw SlackError("invalid_auth")

@@ -52,7 +52,7 @@ class SlackMediaTest {
                 {"type":"context","elements":[{"type":"image","image_url":"https://a.slack-imgs.com/screenshot"}]}
             ]
         }"""))
-        assertEquals(listOf("First", "Section", "Hosted", "Shared image"), images.map { it.description })
+        assertEquals(listOf("First", "Section", "Hosted", ""), images.map { it.description })
         assertEquals(listOf(file, thumb, cdn, "https://a.slack-imgs.com/screenshot"), images.map { it.original })
     }
 

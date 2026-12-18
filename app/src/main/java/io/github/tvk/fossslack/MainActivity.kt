@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Application
 import android.app.KeyguardManager
 import android.app.NotificationManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -48,6 +49,7 @@ class FossSlackApp : Application() {
             rememberFavorite = { account, id, enabled -> store.setFavorite(account, id, enabled) },
             loadFavoriteOrder = { account, ids -> store.favoriteOrder(account, ids) },
             rememberFavoriteOrder = { account, ids -> store.setFavoriteOrder(account, ids) },
+            archive = Archive(store::roomPreference, store::setRoomPreference),
         )
     }
 
@@ -57,30 +59,44 @@ class FossSlackApp : Application() {
             onSuccess = { controller.restore(it?.let(::client), store.alerts, store.realTime, store.keepActive) },
             onFailure = {
                 controller.logout()
-                controller.error("Couldn’t open the saved workspace. Sign in again.")
+                controller.error(UiError(R.string.error_workspace))
             },
         )
     }
 
-    private fun client(session: Session): SlackClient {
+    private fun prepareClient(session: Session): Pair<SlackClient, WorkspaceMedia> {
         val rpc = SlackRpc(session)
-        media = WorkspaceMedia(SlackMedia(session), rpc)
-        return SlackClient(rpc, connection = SlackPresence(session))
+        val client = SlackClient(rpc, connection = SlackPresence(session), notificationPrefs = SlackNotificationPrefs(rpc))
+        return client to WorkspaceMedia(SlackMedia(session), rpc)
     }
 
-    internal fun connect(session: Session) {
+    private fun client(session: Session) = prepareClient(session).also { media = it.second }.first
+
+    internal suspend fun connect(session: Session): Int? {
+        val (client, pictures) = prepareClient(session)
+        // Validate Slack's new session before replacing an account that's still working.
+        try {
+            client.account()
+            currentCoroutineContext().ensureActive()
+        } catch (e: SlackError) {
+            return if (e.code == "offline") R.string.error_offline else R.string.error_workspace
+        }
         try {
             store.save(session)
-            store.clearBrowser()
-            controller.restore(client(session))
         } catch (_: Exception) {
-            controller.logout()
-            controller.error("Couldn’t save your session in the device keystore.")
+            return R.string.error_keystore
         }
+        schedule.clear()
+        notifications.cancelAll()
+        media = pictures
+        controller.restore(client)
+        return null
     }
 }
 
 class MainActivity : ComponentActivity(), Actions {
+    override fun attachBaseContext(newBase: Context) = super.attachBaseContext(newBase.localized())
+
     private val app get() = application as FossSlackApp
     private val controller get() = app.controller
     private var signingIn by mutableStateOf(false)
@@ -89,7 +105,7 @@ class MainActivity : ComponentActivity(), Actions {
     private var resumedSinceStart = false
     private val requestPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
         if (allowed) applyBackgroundRequest()
-        else controller.error("Allow notifications in Android settings to use Active mode or background alerts.")
+        else controller.error(UiError(R.string.error_permissions))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -121,9 +137,9 @@ class MainActivity : ComponentActivity(), Actions {
                 onDispose {}
             }
             if (signingIn) {
-                SignIn(onCancel = { signingIn = false; controller.logout() }, onSuccess = {
+                SignIn(onCancel = { signingIn = false }, connect = app::connect, onSuccess = { saveError ->
+                    if (saveError) controller.error(UiError(R.string.login_save_failed))
                     signingIn = false
-                    app.connect(it)
                 })
             } else {
                 ProvideMedia(app.media) { FossSlackScreen(state, this, appearance) }
@@ -190,7 +206,7 @@ class MainActivity : ComponentActivity(), Actions {
 
     private fun applyBackgroundRequest() {
         if (!canShowListener()) {
-            controller.error("Allow FossSlack’s Background checks notification in Android settings.")
+            controller.error(UiError(R.string.error_channel))
             return
         }
         if (requestActive) {
@@ -205,14 +221,14 @@ class MainActivity : ComponentActivity(), Actions {
     private fun startListener() {
         if (!canShowListener()) {
             controller.stopBackground()
-            controller.error("Allow FossSlack’s Background checks notification in Android settings.")
+            controller.error(UiError(R.string.error_channel))
             return
         }
         try {
             startForegroundService(Intent(this, AlertService::class.java))
         } catch (_: IllegalStateException) {
             controller.stopBackground()
-            controller.error("Android couldn’t start the background listener. Try again with FossSlack open.")
+            controller.error(UiError(R.string.error_service))
         }
     }
 
@@ -221,6 +237,7 @@ class MainActivity : ComponentActivity(), Actions {
     }
 
     override fun toggleFavorite(room: Room) = controller.toggleFavorite(room)
+    override fun setNotifyMode(room: Room, mode: NotifyMode?) = controller.setNotifyMode(room, mode)
     override fun moveFavorite(roomId: String, beforeId: String?) = controller.moveFavorite(roomId, beforeId)
 
     override fun alerts(enabled: Boolean) {
@@ -236,6 +253,7 @@ class MainActivity : ComponentActivity(), Actions {
     }
 
     override fun loadStatus() = controller.loadStatus()
+    override fun loadStatusPresets() = controller.loadStatusPresets()
     override fun saveStatus(status: ProfileStatus, startsAt: Long) = controller.saveStatus(status, startsAt)
     override fun cancelScheduledStatus() = controller.cancelScheduledStatus()
     override fun login() { signingIn = true }

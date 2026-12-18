@@ -24,8 +24,29 @@ internal fun ProfileStatus.validate() {
     ) throw SlackError("invalid_status")
 }
 
+private val unsupportedPreferences = setOf(
+    "unknown_method", "deprecated_endpoint", "method_deprecated", "not_allowed_token_type", "missing_scope", "http_404",
+)
+
 internal class Profile(private val rpc: Rpc) {
     suspend fun get() = read(rpc.call("users.profile.get", emptyMap()))
+
+    suspend fun presets(): List<StatusPreset> {
+        // Prefer just the workspace settings. Some Slack clients only receive
+        // these with userBoot, whose top-level prefs describe the individual.
+        val settings = try {
+            rpc.call("team.prefs.get", emptyMap())
+        } catch (e: SlackError) {
+            if (e.code !in unsupportedPreferences) throw e
+            null
+        }
+        (settings?.get("prefs") as? JsonObject)?.statusPresets()?.let { return it }
+        settings?.teamPreferences()?.statusPresets()?.let { return it }
+        settings?.statusPresets()?.let { return it }
+        return rpc.call("client.userBoot", emptyMap()).teamPreferences()?.statusPresets().orEmpty()
+    }
+
+    private fun JsonObject.teamPreferences() = (this["team"] as? JsonObject)?.get("prefs") as? JsonObject
 
     suspend fun set(status: ProfileStatus): ProfileStatus {
         status.validate()

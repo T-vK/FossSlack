@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="login_intro">Enter the details you want FossSlack to fill in on Slack. Leave all fields blank to sign in on Slack’s website.</string>
+    <string name="login_email">Email (optional)</string>
+    <string name="login_email_invalid">Enter a valid email address.</string>
+    <string name="login_password">Password (optional)</string>
+    <string name="login_saved_password">Saved password</string>
+    <string name="login_skip_password">Skip saved password</string>
+    <string name="login_replace_hint">Type a new password or tap × to continue without the saved password.</string>
+    <string name="login_save_details">Save this workspace and email on this phone after a successful sign-in.</string>
+    <string name="login_save_password">Save this workspace, email and password on this phone after a successful sign-in.</string>
+    <string name="login_switch_account">Switch account</string>
+    <string name="login_saved_accounts">Saved accounts</string>
+    <string name="login_other">Use another account</string>
+    <string name="login_forget">Forget</string>
+    <string name="login_forget_description">Forget %1$s at %2$s</string>
+    <string name="login_forget_title">Forget this account?</string>
+    <string name="login_forget_explain">Remove the saved sign-in for %1$s at %2$s from this phone? Your Slack account will stay intact.</string>
+    <string name="login_forget_all">Forget all saved accounts</string>
+    <string name="login_confirm_forget_all">Remove all saved sign-in details from this phone? Your Slack accounts will stay intact.</string>
+    <string name="login_save_failed">You’re signed in, but FossSlack couldn’t save your sign-in details.</string>
+    <string name="login_accounts_unavailable">FossSlack couldn’t read your saved sign-in details. You can enter them again.</string>
+    <string name="login_fill_help">If Slack asks for a code or verification, complete that step on Slack’s page.</string>
+</resources>

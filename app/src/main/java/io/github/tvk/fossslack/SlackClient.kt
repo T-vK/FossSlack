@@ -1,5 +1,7 @@
 package io.github.tvk.fossslack
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonArray
@@ -34,13 +36,23 @@ private fun JsonObject.visibleMessage(): Boolean =
             !objects("files").isNullOrEmpty() || !objects("attachments").isNullOrEmpty())
 private fun invalid(): Nothing = throw SlackError("invalid_response")
 
+private fun latestMention(vararg times: String?): String =
+    times.filterNotNull().filter(slackTimestamp::matches).maxByOrNull { it.toBigDecimal() } ?: "0"
+
+// Keep generated labels separate so changing language never rewrites Slack content.
+internal fun Message.previewParts() = PreviewParts(mine, when {
+    text.isNotBlank() || !images.firstOrNull()?.description.isNullOrBlank() -> null
+    images.isNotEmpty() -> R.string.chat_shared_image
+    else -> R.string.chat_attachment
+})
+
 internal fun Message.summary(roomId: String): String {
     val prefix = when {
-        mine -> "You: "
+        mine -> ""
         roomId.startsWith('D') || author == "Slack" -> ""
         else -> "$author: "
     }
-    val body = text.ifBlank { images.firstOrNull()?.description ?: "[Attachment]" }
+    val body = text.ifBlank { images.firstOrNull()?.description.orEmpty() }
     val line = (prefix + body).replace(whitespace, " ").trim()
     return if (line.length <= 180) line else line.take(179).trimEnd { it.isHighSurrogate() } + "…"
 }
@@ -49,6 +61,8 @@ internal fun Message.summary(roomId: String): String {
 internal class SlackClient(
     private val rpc: Rpc,
     override val connection: PresenceConnection? = null,
+    private val notificationPrefs: SlackNotificationPrefs? = null,
+    private val epochSeconds: () -> Long = { System.currentTimeMillis() / 1000 },
     private val now: () -> Long = { System.nanoTime() / 1_000_000L },
 ) : Slack {
     override val profile = Profile(rpc)
@@ -59,13 +73,15 @@ internal class SlackClient(
     private val presenceLock = Mutex()
     @Volatile private var names: Map<String, String> = emptyMap()
     @Volatile private var directory: Map<String, Room> = emptyMap()
-    private var avatars = emptyMap<String, String>()
+    @Volatile private var avatars = emptyMap<String, String>()
     // The latest server snapshot deliberately stays separate from summaries
     // fetched on demand. Preview reads must never move Slack's read cursor.
     @Volatile private var activity = emptyMap<String, Room>()
     private val previews = mutableMapOf<String, Room>()
     private var contacts = emptyList<Contact>()
     private var selfDm: String? = null
+    private var memberStatuses: Map<String, ProfileStatus> = emptyMap()
+    private var manualNamesAfter = Long.MIN_VALUE
     private var namesUntil = Long.MIN_VALUE
     private var roomsUntil = Long.MIN_VALUE
     private var presenceUntil = Long.MIN_VALUE
@@ -89,11 +105,42 @@ internal class SlackClient(
 
     override suspend fun inbox(forcePresence: Boolean): Inbox = refreshLock.withLock {
         val me = account()
-        if (now() >= namesUntil) refreshNames(me)
+        val rooms = coroutineScope {
+            val settings = notificationPrefs?.let { async { it.refresh(now(), forcePresence) } }
+            val roster = readRooms(me, forcePresence)
+            settings?.await()
+            roster.map { it.withMemberSettings() }
+        }
+        val current = presenceLock.withLock {
+            if (forcePresence || now() >= presenceUntil) readPresence() else status
+        }
+        activity = rooms.associateBy(Room::id)
+        Inbox(rooms.map { it.withPreview().withObservedMention() }, current.mode, current.active, contacts, avatarUrl = avatars[me.userId])
+    }
+
+    private fun Room.withMemberSettings(): Room {
+        val mode = notificationPrefs?.mode(this, memberId) ?: slackNotifyMode
+        val emoji = memberId?.let(memberStatuses::get)?.takeIf {
+            it.expiresAt == 0L || it.expiresAt > epochSeconds()
+        }?.emoji.orEmpty()
+        return if (mode == slackNotifyMode && emoji == statusEmoji) this
+            else copy(slackNotifyMode = mode, statusEmoji = emoji)
+    }
+
+    // Missing mention counts are common on the conversations.info fallback.
+    // Keep an observed unread mention across sparse polls without inventing an exact count.
+    private fun Room.withObservedMention(): Room =
+        if (!direct && !mentionsKnown && mentions == 0 && unread > 0 &&
+            lastMention.toBigDecimal() > lastRead.toBigDecimal()
+        ) copy(mentions = 1) else this
+
+    private suspend fun readRooms(me: Account, manual: Boolean): List<Room> {
+        val refreshProfiles = manual && now() >= manualNamesAfter && directory.values.any { it.memberId != null }
+        if (refreshProfiles || now() >= namesUntil) refreshNames(me)
         val refresh = now() >= roomsUntil
         if (refresh) refreshRooms(me)
         val counts = counts()
-        val rooms = if (counts == null) {
+        return if (counts == null) {
             scanRooms(me.userId)
         } else {
             // Pick up new DMs promptly. A stale unread for an archived channel
@@ -107,11 +154,6 @@ internal class SlackClient(
                 else room.withActivity(info, me.userId)
             }
         }
-        val current = presenceLock.withLock {
-            if (forcePresence || now() >= presenceUntil) readPresence() else status
-        }
-        activity = rooms.associateBy(Room::id)
-        Inbox(rooms.map { it.withPreview() }, current.mode, current.active, contacts, avatarUrl = avatars[me.userId])
     }
 
     override suspend fun refreshPresence(): PresenceStatus = presenceLock.withLock { readPresence() }
@@ -135,6 +177,7 @@ internal class SlackClient(
     private suspend fun refreshNames(me: Account) {
         val users = linkedMapOf(me.userId to me.user)
         val pictures = mutableMapOf<String, String>()
+        val statuses = mutableMapOf<String, ProfileStatus>()
         val eligible = mutableSetOf<String>()
         try {
             forEachPage("users.list", "members", emptyMap()) { member ->
@@ -144,6 +187,7 @@ internal class SlackClient(
                     avatarFields.firstNotNullOfOrNull { field ->
                         profile.str(field).takeIf { it.isNotBlank() }?.mediaUrl()
                     }?.let { pictures[id] = it }
+                    if (member.flag("deleted") != true) profile.memberStatus()?.let { statuses[id] = it }
                 }
                 val label = profile?.str("display_name").orEmpty()
                     .ifBlank { profile?.str("real_name").orEmpty() }
@@ -162,12 +206,26 @@ internal class SlackClient(
         }
         names = users
         avatars = pictures
+        memberStatuses = statuses
         eligible.add(me.userId)
         contacts = eligible.map { Contact(it, users.getValue(it)) }.sortedWith(
             compareBy<Contact> { it.id != me.userId }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name },
         )
         namesUntil = now() + 30 * 60_000
+        manualNamesAfter = now() + 60_000
         roomsUntil = Long.MIN_VALUE
+    }
+
+    // Keep only the emoji and expiry from the existing users.list response.
+    // An invalid timestamp must not turn a temporary status into a permanent one.
+    private fun JsonObject.memberStatus(): ProfileStatus? {
+        val emoji = str("status_emoji").takeIf { it.isNotEmpty() } ?: return null
+        val expires = if ("status_expiration" in this) str("status_expiration").toLongOrNull() ?: return null else 0L
+        val status = ProfileStatus(emoji = emoji, expiresAt = expires)
+        return try {
+            status.validate()
+            status.takeIf { expires == 0L || expires > epochSeconds() }
+        } catch (_: SlackError) { null }
     }
 
     private suspend fun refreshRooms(me: Account) {
@@ -193,8 +251,9 @@ internal class SlackClient(
                 }
                 else -> entry.str("name")
             }
-            val avatar = if (im && !groupDm) avatars[entry.str("user")] else null
-            rooms[id] = Room(id, title.ifBlank { id }, im || groupDm, avatarUrl = avatar)
+            val memberId = entry.str("user").takeIf { im && !groupDm && userIdPattern.matches(it) }
+            rooms[id] = Room(id, title.ifBlank { id }, im || groupDm,
+                avatarUrl = memberId?.let(avatars::get), memberId = memberId)
             entries[id] = entry
         }
         // Resolve channel references only once the entire paged directory is known.
@@ -208,7 +267,7 @@ internal class SlackClient(
     override suspend fun openDirect(userId: String): Room = refreshLock.withLock {
         if (!userIdPattern.matches(userId)) throw SlackError("invalid_user")
         val me = account()
-        if (userId == me.userId) selfDm?.let { directory[it] }?.let { return@withLock it }
+        if (userId == me.userId) selfDm?.let { directory[it] }?.let { return@withLock it.withMemberSettings() }
         val title = if (userId == me.userId) names[userId] ?: me.user else {
             if (now() >= namesUntil) refreshNames(me)
             contacts.find { it.id == userId }?.name ?: throw SlackError("user_not_found")
@@ -220,10 +279,11 @@ internal class SlackClient(
             channel.str("user").let { it.isNotBlank() && it != userId }
         ) invalid()
         roomsUntil = Long.MIN_VALUE
-        val room = Room(id, title, direct = true, avatarUrl = avatars[userId]).withActivity(channel, me.userId)
+        val room = Room(id, title, direct = true, avatarUrl = avatars[userId], memberId = userId)
+            .withActivity(channel, me.userId)
         directory = directory + (id to room)
         if (userId == me.userId) selfDm = id
-        room
+        room.withMemberSettings()
     }
 
     private suspend fun forEachPage(
@@ -291,7 +351,9 @@ internal class SlackClient(
                 fallback.remove(room.id)
             }
         }
-        return rooms.map { room -> fallback[room.id]?.copy(title = room.title, avatarUrl = room.avatarUrl) ?: room }
+        return rooms.map { room ->
+            fallback[room.id]?.copy(title = room.title, avatarUrl = room.avatarUrl, memberId = room.memberId) ?: room
+        }
     }
 
     private fun JsonObject.unreadCount() = count("unread_count_display") ?: count("unread_count")
@@ -314,18 +376,22 @@ internal class SlackClient(
         val hasUnread = flag ?: total?.let { it > 0 }
             ?: (read.toBigDecimal().signum() > 0 && end.toBigDecimal() > read.toBigDecimal())
         val lowerBound = maxOf(mentions ?: 0, if (hasUnread) 1 else 0)
-        val summary = when {
-            row != null && row.visibleMessage() -> message(row, end, me, rooms).summary(id)
-            row?.flag("hidden") == true || row?.str("subtype") == "message_deleted" -> ""
-            end == latest -> preview
-            else -> ""
-        }
+        val message = row?.takeIf { it.visibleMessage() }?.let { message(it, end, me, rooms) }
+        val retain = end == latest && row?.flag("hidden") != true && row?.str("subtype") != "message_deleted"
         return copy(
             unread = maxOf(total ?: 0, lowerBound),
             unreadExact = lowerBound == 0 || (total != null && total >= lowerBound),
             lastRead = read,
             latest = end,
-            preview = summary,
+            lastMention = latestMention(lastMention, info.str("last_mention"), info.str("last_mention_ts"),
+                row?.str("ts")?.takeIf { message != null && message.mentionsMe && !message.mine }),
+            slackNotifyMode = when (info.flag("is_muted")) {
+                true -> NotifyMode.MUTED
+                false -> NotifyMode.ALL
+                null -> slackNotifyMode
+            },
+            preview = message?.summary(id) ?: if (retain) preview else "",
+            previewParts = message?.previewParts() ?: if (retain) previewParts else PreviewParts(),
             mentions = mentions ?: 0,
             mentionsKnown = mentions != null,
         )
@@ -341,7 +407,9 @@ internal class SlackClient(
         val useCount = !unreadExact && unread > 0 && cached.unread >= unread && cached.lastRead == lastRead
         if (unread == 0 && cached.unread > 0) previews[id] = cached.copy(unread = 0)
         return copy(
-            preview = preview.ifBlank { cached.preview },
+            preview = if (hasPreview) preview else cached.preview,
+            previewParts = if (hasPreview) previewParts else cached.previewParts,
+            lastMention = latestMention(lastMention, cached.lastMention),
             unread = if (useCount) cached.unread else unread,
             unreadExact = if (useCount) cached.unreadExact && latest != "0" else unreadExact,
         )
@@ -354,7 +422,8 @@ internal class SlackClient(
         val room = activity[roomId] ?: directory[roomId] ?: return null
         val me = account().userId
         val countUnread = room.unread > 0 && !room.unreadExact && room.lastRead.toBigDecimal().signum() > 0
-        val args = if (countUnread) mapOf("limit" to "100", "oldest" to room.lastRead)
+        val locateMention = !room.direct && (room.mentions > 0 || !room.mentionsKnown && room.unread > 0)
+        val args = if (countUnread || locateMention) mapOf("limit" to "100", "oldest" to room.lastRead)
             else mapOf("limit" to "1")
         val response = rpc.call("conversations.history", channel(roomId) + args)
         val rows = (response.objects("messages") ?: invalid()).filter {
@@ -362,7 +431,11 @@ internal class SlackClient(
         }.distinctBy { it.str("ts") }
         val latest = rows.maxByOrNull { it.str("ts").toBigDecimal() } ?: return null
         val ts = latest.str("ts")
-        val text = message(latest, ts, me).summary(roomId)
+        val last = message(latest, ts, me)
+        val mention = if (room.direct) null else rows.asSequence()
+            .filter { it.str("user") != me }
+            .filter { if (it === latest) last.mentionsMe else slackMarkup(it, me, names, directory).mentionsMe }
+            .map { it.str("ts") }.maxByOrNull { it.toBigDecimal() }
         val more = response.flag("has_more") == true || response.cursor().isNotBlank()
         return refreshLock.withLock {
             val current = activity[roomId] ?: directory[roomId] ?: return@withLock null
@@ -374,10 +447,11 @@ internal class SlackClient(
                 it.str("user") != me && it.str("ts").toBigDecimal() > current.lastRead.toBigDecimal()
             } else current.unread
             val result = current.copy(
-                latest = ts, preview = text,
+                latest = ts, preview = last.summary(roomId), previewParts = last.previewParts(),
+                lastMention = latestMention(current.lastMention, mention),
                 unread = maxOf(current.unread, total),
                 unreadExact = current.unreadExact || (canCount && !more && total >= current.unread),
-            )
+            ).withObservedMention()
             previews[roomId] = result
             result
         }
@@ -452,12 +526,12 @@ internal class SlackClient(
                 attachment.str("fallback").ifBlank { attachment.str("title") }
                     .ifBlank { slackMarkup(attachment, me, names, rooms).text }
             }.orEmpty()
-        }.ifBlank { if (images.isEmpty()) "[Attachment]" else "" }
+        }
         return Message(
             id = ts, author = author, text = text, mine = user == me, mentionsMe = rich.mentionsMe,
             replyCount = row.count("reply_count") ?: 0,
             threadTs = row.str("thread_ts").takeIf(slackTimestamp::matches),
-            images = images, markup = rich.takeIf { it.text.isNotBlank() },
+            images = images, markup = rich.takeIf { it.text.isNotBlank() }, avatarUrl = avatars[user],
         )
     }
 

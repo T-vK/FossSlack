@@ -8,21 +8,16 @@ import android.view.ViewGroup.LayoutParams
 import android.webkit.*
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import kotlinx.coroutines.delay
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 
 internal fun loginUrl(workspace: String): String? {
@@ -81,18 +76,40 @@ internal fun loginBrowser(context: Context): WebView = WebView(context).apply {
 }
 
 @Composable
-internal fun SignIn(onCancel: () -> Unit, onSuccess: (Session) -> Unit) {
-    var workspace by rememberSaveable { mutableStateOf("") }
-    var start by rememberSaveable { mutableStateOf<String?>(null) }
+internal fun SignIn(
+    onCancel: () -> Unit, connect: suspend (Session) -> Int?, onSuccess: (saveError: Boolean) -> Unit,
+) {
+    val context = LocalContext.current.applicationContext
+    val vault = remember { SavedAccounts(context) }
+    val sessionStore = remember { SessionStore(context) }
+    val scope = rememberCoroutineScope()
+    var start by remember { mutableStateOf<String?>(null) }
+    var assistant by remember { mutableStateOf<LoginAutofill?>(null) }
+    var requestedSave by remember { mutableStateOf<LoginDetails?>(null) }
+    var accounts by remember { mutableStateOf(emptyList<SavedAccount>()) }
+    var unavailable by remember { mutableStateOf(false) }
+    var reset by remember { mutableStateOf(false) }
+    fun updateAccounts(edit: () -> Unit = {}) {
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { edit(); vault.list() } }
+            unavailable = result.isFailure
+            accounts = result.getOrDefault(emptyList())
+        }
+    }
+    LaunchedEffect(Unit) { updateAccounts() }
+    DisposableEffect(Unit) { onDispose { sessionStore.clearBrowser() } }
     var view by remember { mutableStateOf<WebView?>(null) }
     var host by remember { mutableStateOf("") }
-    var issue by remember { mutableStateOf<String?>(null) }
+    var issue by remember { mutableStateOf<Int?>(null) }
     var loading by remember { mutableStateOf(false) }
     var opening by remember { mutableStateOf(false) }
     var complete by remember { mutableStateOf(false) }
     val back = {
-        if (start == null) onCancel() else {
+        if (complete) Unit else if (start == null) onCancel() else {
+            sessionStore.clearBrowser()
             start = null
+            requestedSave = null
+            assistant = null
             issue = null
             opening = false
             view = null
@@ -103,30 +120,43 @@ internal fun SignIn(onCancel: () -> Unit, onSuccess: (Session) -> Unit) {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    TextButton(onClick = back) { Text("Back") }
-                    Text(if (start == null) "Sign in to Slack" else host,
+                    TextButton(enabled = !complete, onClick = back) { Text(stringResource(R.string.chat_back)) }
+                    Text(if (start == null) stringResource(R.string.chat_sign_in_to_slack) else host,
                         style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                    if (start != null) TextButton(onClick = { issue = null; view?.reload() }) { Text("Reload") }
+                    if (start != null) TextButton(enabled = !complete, onClick = { issue = null; view?.reload() }) {
+                        Text(stringResource(R.string.chat_reload))
+                    }
                 }
-                issue?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp)) }
+                issue?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp)) }
                 val url = start
                 if (url == null) {
-                    val destination = loginUrl(workspace)
-                    Column(Modifier.verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                        Text("Open your workspace", style = MaterialTheme.typography.headlineMedium)
-                        Text("Sign in on Slack’s own page. FossSlack uses the workspace session on this device for messages, presence and alerts.")
-                        OutlinedTextField(workspace, { workspace = it }, singleLine = true,
-                            modifier = Modifier.fillMaxWidth().testTag("workspace"),
-                            label = { Text("Workspace URL (optional)") },
-                            placeholder = { Text("example.slack.com") },
-                            isError = destination == null,
-                            supportingText = { Text(if (destination == null) "Enter a workspace name or Slack URL." else "Enter a workspace to use a password, or leave blank for email sign-in.") },
-                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, keyboardType = KeyboardType.Uri))
-                        Button(onClick = { start = destination }, enabled = destination != null,
-                            modifier = Modifier.fillMaxWidth().height(52.dp).testTag("continue")) { Text("Continue to Slack") }
+                    if (unavailable) {
+                        Text(stringResource(R.string.login_accounts_unavailable), Modifier.padding(horizontal = 16.dp))
+                        TextButton(onClick = { reset = true }) { Text(stringResource(R.string.login_forget_all)) }
                     }
+                    if (reset) AlertDialog(
+                        onDismissRequest = { reset = false },
+                        text = { Text(stringResource(R.string.login_confirm_forget_all)) },
+                        confirmButton = {
+                            TextButton(onClick = { reset = false; updateAccounts { vault.forgetAll() } }) {
+                                Text(stringResource(R.string.login_forget_all))
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { reset = false }) { Text(stringResource(R.string.cancel)) }
+                        },
+                    )
+                    LoginForm(accounts, submit = { details, save ->
+                        val destination = loginUrl(details.workspace)
+                        if (destination != null) {
+                            assistant = LoginAutofill(details)
+                            requestedSave = details.takeIf { save }
+                            start = destination
+                        }
+                    }, load = { id -> runCatching { vault.read(id) }.getOrNull() },
+                        forget = { id -> updateAccounts { vault.forget(id) } })
                 } else {
-                    if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (loading || complete) LinearProgressIndicator(Modifier.fillMaxWidth())
                     Box(Modifier.fillMaxSize()) {
                         AndroidView(
                             modifier = Modifier.fillMaxSize(),
@@ -139,7 +169,7 @@ internal fun SignIn(onCancel: () -> Unit, onSuccess: (Session) -> Unit) {
                                             if (request.url.scheme == "slack") return true
                                             val blocked = !isSlackPage(request.url.toString())
                                             if (blocked && request.isForMainFrame) {
-                                                issue = "This sign-in leaves slack.com. Please use Slack’s email sign-in."
+                                                issue = R.string.error_external
                                             }
                                             return blocked && request.isForMainFrame
                                         }
@@ -157,7 +187,7 @@ internal fun SignIn(onCancel: () -> Unit, onSuccess: (Session) -> Unit) {
                                         }
 
                                         override fun onReceivedError(v: WebView, request: WebResourceRequest, error: WebResourceError) {
-                                            if (request.isForMainFrame) issue = "Could not reach Slack. Check the connection and reload."
+                                            if (request.isForMainFrame) issue = R.string.error_reload
                                         }
                                     }
                                     view = this
@@ -174,7 +204,7 @@ internal fun SignIn(onCancel: () -> Unit, onSuccess: (Session) -> Unit) {
                                 ) {
                                     CircularProgressIndicator()
                                     Spacer(Modifier.height(16.dp))
-                                    Text("Opening your workspace…")
+                                    Text(stringResource(R.string.chat_opening_workspace))
                                 }
                             }
                             // If Slack changes the handoff page, leave its controls available.
@@ -184,18 +214,20 @@ internal fun SignIn(onCancel: () -> Unit, onSuccess: (Session) -> Unit) {
                     LaunchedEffect(view) {
                         val browser = view ?: return@LaunchedEffect
                         var attempts = 0
-                        while (!complete) {
+                        while (isActive) {
                             delay(650)
+                            if (complete || (issue != null && issue != R.string.error_open) || view !== browser) continue
                             val address = browser.url.orEmpty()
                             if (isSlackPage(address) && !isClientPage(address)) {
                                 browser.evaluateJavascript(DECLINE_OPTIONAL_COOKIES, null)
+                                if (!loading) assistant?.advance(browser)
                             }
                             if (isLaunchPage(address) && opening) {
                                 browser.evaluateJavascript(OPEN_WEB_CLIENT, null)
                                 continue
                             }
                             if (!isClientPage(address)) continue
-                            if (++attempts == 45) issue = "Slack has not opened a workspace yet. Select one or reload."
+                            if (++attempts == 45) issue = R.string.error_open
                             browser.evaluateJavascript(CONNECT) { output ->
                                 if (view !== browser || complete || !isClientPage(browser.url.orEmpty())) return@evaluateJavascript
                                 val session = runCatching {
@@ -206,7 +238,21 @@ internal fun SignIn(onCancel: () -> Unit, onSuccess: (Session) -> Unit) {
                                     Session(obj.getValue("token").jsonPrimitive.content, obj.getValue("team").jsonPrimitive.content, cookie)
                                 }.getOrNull() ?: return@evaluateJavascript
                                 complete = true
-                                onSuccess(session)
+                                scope.launch {
+                                    val failure = connect(session)
+                                    if (failure != null) {
+                                        issue = failure
+                                        complete = false
+                                        return@launch
+                                    }
+                                    val save = requestedSave
+                                    assistant = null
+                                    requestedSave = null
+                                    val failed = save != null && withContext(Dispatchers.IO) {
+                                        runCatching { vault.save(save) }.isFailure
+                                    }
+                                    onSuccess(failed)
+                                }
                             }
                         }
                     }

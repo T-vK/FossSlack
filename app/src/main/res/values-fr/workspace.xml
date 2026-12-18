@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ws_archive">Archives</string>
+    <string name="ws_empty_archive">Les archives sont vides</string>
+    <!-- Workspace and profile -->
+    <string name="ws_profile">Profil et disponibilité</string>
+    <string name="ws_search">Rechercher</string>
+    <string name="ws_more">Plus d’options</string>
+    <string name="ws_new_message">Nouveau message</string>
+    <string name="ws_refresh">Actualiser</string>
+    <string name="ws_account">Compte et notifications</string>
+    <string name="ws_edit_status">Modifier le statut</string>
+    <string name="ws_status_scheduled">Statut programmé</string>
+    <string name="ws_set_status">Définir un statut</string>
+    <string name="ws_active">Actif</string>
+    <string name="ws_away">Absent</string>
+    <string name="ws_auto">Auto</string>
+    <string name="ws_checking_availability">Vérification de la disponibilité</string>
+    <string name="ws_availability">Disponibilité</string>
+    <string name="ws_availability_hint">En mode « Auto », Slack gère votre disponibilité. En mode « Actif », FossSlack envoie régulièrement un signal d’activité, même en arrière-plan. Une notification permanente est alors nécessaire et la batterie peut se décharger plus vite. Slack contrôle l’indicateur de disponibilité.</string>
+    <string name="ws_team_availability">%1$s · %2$s</string>
+    <string name="ws_close_profile">Fermer le profil</string>
+    <string name="ws_manage_status">Gérer le statut programmé</string>
+    <string name="ws_choose_emoji">Choisissez un émoji et l’heure de fin</string>
+    <string name="ws_clear_search">Effacer la recherche</string>
+    <string name="ws_new_dm">Nouveau message direct</string>
+    <string name="ws_search_people">Rechercher des personnes</string>
+    <string name="ws_no_people">Aucune personne trouvée</string>
+    <string name="ws_you">Vous</string>
+
+    <!-- Conversations and favorites -->
+    <string name="ws_home">Accueil</string>
+    <string name="ws_unread">Non lus</string>
+    <string name="ws_favorites">Favoris</string>
+    <string name="ws_clear_to_reorder">Effacez la recherche pour réorganiser vos favoris.</string>
+    <string name="ws_reorder">Déplacer %1$s</string>
+    <string name="ws_position">%1$d sur %2$d</string>
+    <string name="ws_move_up">Monter</string>
+    <string name="ws_move_down">Descendre</string>
+    <string name="ws_no_matches">Aucune conversation trouvée</string>
+    <string name="ws_no_favorites">Aucun favori pour le moment</string>
+    <string name="ws_caught_up">Vous avez tout lu</string>
+    <string name="ws_no_chats">Aucune conversation pour le moment</string>
+    <string name="ws_favorites_hint">Dans l’onglet Accueil, appuyez longuement sur une conversation pour l’ajouter ici.</string>
+    <string name="ws_remove_favorite">Retirer des favoris</string>
+    <string name="ws_add_favorite">Ajouter aux favoris</string>
+    <string name="ws_channel">Canal</string>
+    <string name="ws_favorite">Favori</string>
+    <string name="ws_badge">%1$d</string>
+    <string name="ws_badge_plus">%1$d+</string>
+    <plurals name="ws_mentions">
+        <item quantity="one">%1$d mention</item>
+        <item quantity="many">%1$d mentions</item>
+        <item quantity="other">%1$d mentions</item>
+    </plurals>
+    <plurals name="ws_unread_count">
+        <item quantity="one">%1$d message non lu</item>
+        <item quantity="many">%1$d messages non lus</item>
+        <item quantity="other">%1$d messages non lus</item>
+    </plurals>
+    <plurals name="ws_minimum_unread">
+        <item quantity="one">Au moins %1$d message non lu</item>
+        <item quantity="many">Au moins %1$d messages non lus</item>
+        <item quantity="other">Au moins %1$d messages non lus</item>
+    </plurals>
+    <string name="ws_yesterday">Hier</string>
+
+    <!-- Account and alerts -->
+    <string name="ws_theme">Thème</string>
+    <string name="ws_bright">Clair</string>
+    <string name="ws_dark">Sombre</string>
+    <string name="ws_system">Système</string>
+    <string name="ws_background_alerts">Notifications en arrière-plan</string>
+    <string name="ws_background_hint">FossSlack vérifie en arrière-plan si vous avez reçu des messages directs ou des mentions. Une notification permanente indique que les vérifications sont en cours.</string>
+    <string name="ws_live_alerts">Notifications en temps réel</string>
+    <string name="ws_live_hint">FossSlack maintient une connexion à Slack pour les messages directs et les mentions. Vous recevez une alerte après 30 secondes hors ligne. Cette option active aussi les notifications en arrière-plan et peut décharger la batterie beaucoup plus vite.</string>
+    <string name="ws_connected">Connexion à Slack établie</string>
+    <string name="ws_connecting">Connexion à Slack…</string>
+    <string name="ws_battery_exempt">L’optimisation de la batterie est désactivée pour FossSlack.</string>
+    <string name="ws_battery_manual">Dans les paramètres d’Android, autorisez FossSlack à utiliser la batterie sans restriction.</string>
+    <string name="ws_battery_hint">Android peut suspendre les notifications lorsque l’écran est éteint. Autorisez l’utilisation de la batterie sans restriction pour les recevoir plus vite.</string>
+    <string name="ws_allow_battery">Autoriser l’utilisation de la batterie sans restriction</string>
+    <string name="ws_sign_out">Se déconnecter</string>
+    <string name="ws_sign_out_question">Se déconnecter de %1$s ?</string>
+    <string name="ws_sign_out_effect">FossSlack ne vérifiera plus l’arrivée de nouveaux messages sur cet appareil.</string>
+    <string name="ws_cancel">Annuler</string>
+</resources>

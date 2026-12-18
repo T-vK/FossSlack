@@ -1,6 +1,7 @@
 package io.github.tvk.fossslack
 
 import android.content.Context
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
@@ -17,11 +18,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 
-internal enum class ThemeMode(val title: String) {
-    BRIGHT("Bright"), DARK("Dark"), SYSTEM("System");
+internal enum class ThemeMode(@StringRes val title: Int) {
+    BRIGHT(R.string.ws_bright), DARK(R.string.ws_dark), SYSTEM(R.string.ws_system);
 
     fun isDark(systemDark: Boolean): Boolean = when (this) {
         BRIGHT -> false
@@ -54,7 +56,7 @@ internal fun ThemePicker(appearance: ThemePreference) {
     val colors = MaterialTheme.colorScheme
     Surface(shape = RoundedCornerShape(20.dp)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Theme", style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.ws_theme), style = MaterialTheme.typography.titleMedium)
             Row(
                 Modifier.fillMaxWidth().selectableGroup().background(colors.surfaceVariant, RoundedCornerShape(15.dp))
                     .padding(4.dp),
@@ -77,7 +79,7 @@ internal fun ThemePicker(appearance: ThemePreference) {
                         verticalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
                         Icon(icon, null, Modifier.size(20.dp), tint = tint)
-                        Text(choice.title, color = tint, style = MaterialTheme.typography.labelLarge)
+                        Text(stringResource(choice.title), color = tint, style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }

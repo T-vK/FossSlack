@@ -1,5 +1,7 @@
-FossSlack is an unofficial Android client for Slack. Sign in to your Slack workspace, read conversations, reply in threads, view images, and set your status and availability.
+FossSlack is an unofficial Android client for Slack. Sign in to your Slack workspace, read conversations, reply in threads, view images, and set your status and availability. Switch between accounts and optionally save encrypted sign-in details on your phone. One account is active at a time.
 
-Sort chats by recent activity, filter unread messages and save favorites. Choose regular checks or real-time alerts without Google Play services or Firebase. Real-time mode increases battery use. Android background restrictions and connectivity can affect delivery.
+Sort chats by recent activity, filter unread messages and save favorites. Browse muted chats in Archive. Keep mentions-only channels in Home without moving them up for every message. Choose regular checks or real-time alerts without Google Play services or Firebase. Real-time mode increases battery use. Android background restrictions and connectivity can affect delivery.
+
+Follow your system language or choose English, German, French or Spanish. Use your workspace’s status suggestions or schedule a custom status.
 
 A Slack account and internet connection are required. FossSlack is independent of Slack Technologies.

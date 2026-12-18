@@ -47,6 +47,20 @@ class TransportTest {
         }
     }
 
+    @Test fun statusSuggestionsRequestOnlyWorkspacePreferencesAndIfMissingTheClientBootstrap() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"ok":true,"prefs":{}}"""))
+        server.enqueue(MockResponse().setBody("""{"ok":true,"team":{"prefs":{
+            "custom_status_presets":[[":train:","Travel","Travel","30_minutes"]]
+        }}}"""))
+        assertEquals(listOf(StatusPreset("Travel", ":train:", 1800)), Profile(rpc).presets())
+        assertEquals(2, server.requestCount)
+        for (method in listOf("team.prefs.get", "client.userBoot")) {
+            val request = server.takeRequest()
+            assertEquals("/api/$method", request.path)
+            assertEquals(0L, request.bodySize)
+        }
+    }
+
     @Test fun redirectsCannotForwardSessionOrReplayRequests() {
         val err = failure(MockResponse().setResponseCode(307).addHeader("Location", "https://example.org/"))
         assertEquals("http_307", err.code)

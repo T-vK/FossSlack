@@ -33,14 +33,14 @@ internal fun slackImages(row: JsonObject): List<SlackImage> = buildList {
         } else null
         val preview = thumb ?: original ?: return
         val description = item.text("alt_text").ifBlank { item.text("title") }.ifBlank { item.text("name") }
-        add(SlackImage(preview, original ?: preview, description.ifBlank { "Shared image" }.take(200)))
+        add(SlackImage(preview, original ?: preview, description.take(200)))
     }
     fun blocks(container: JsonObject) {
         container.rows("blocks").forEach { block ->
             image(block)
             (block["accessory"] as? JsonObject)?.let(::image)
             (block["slack_file"] as? JsonObject)?.text("url")?.mediaUrl()?.let { url ->
-                add(SlackImage(url, url, block.text("alt_text").ifBlank { "Shared image" }.take(200)))
+                add(SlackImage(url, url, block.text("alt_text").take(200)))
             }
             block.rows("elements").forEach(::image)
         }

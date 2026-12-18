@@ -40,9 +40,10 @@ internal class ChatPreviews(
         val tasks = linkedSetOf<String>()
         for (room in sorted) {
             val age = lastCheck[room.id]?.let { now() - it } ?: Long.MAX_VALUE
-            val needsText = room.preview.isBlank() || room.latest == "0"
+            val needsText = !room.hasPreview || room.latest == "0"
             val needsCount = room.unread > 0 && !room.unreadExact
-            if (room.id in dirty || force || (needsText && age >= 180_000) ||
+            val checkMention = room.notifyMode == NotifyMode.MENTIONS && !room.mentionsKnown && room.unread > 0
+            if (room.id in dirty || force || (needsText && age >= 180_000) || (checkMention && age >= 30_000) ||
                 (needsCount && age >= 30_000)) tasks.add(room.id)
         }
         dirty.clear()
@@ -84,9 +85,16 @@ internal class ChatPreviews(
 internal fun Room.withRecent(previous: Room?): Room {
     if (previous == null) return this
     val newer = previous.latest.toBigDecimal() > latest.toBigDecimal()
-    if (!newer && previous.latest != latest) return this
-    return copy(
+    val fresh = previous.lastMention.toBigDecimal() > lastRead.toBigDecimal() &&
+        previous.lastMention.toBigDecimal() > lastMention.toBigDecimal() &&
+        (!mentionsKnown || previous.lastMention.toBigDecimal() > latest.toBigDecimal())
+    val merged = if (!fresh) this else copy(
+        lastMention = previous.lastMention, mentions = maxOf(mentions, previous.mentions),
+    )
+    if (!newer && previous.latest != latest) return merged
+    return merged.copy(
         latest = if (newer) previous.latest else latest,
-        preview = if (newer) previous.preview else preview.ifBlank { previous.preview },
+        preview = if (newer || !hasPreview) previous.preview else preview,
+        previewParts = if (newer || !hasPreview) previous.previewParts else previewParts,
     )
 }

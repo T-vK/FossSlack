@@ -35,11 +35,28 @@ internal class SessionStore(context: Context) {
         get() = prefs.getBoolean("keepActive", false)
         set(value) { prefs.edit().putBoolean("keepActive", value).apply() }
 
-    // Hash favorites by workspace and member so another login cannot inherit them.
-    private fun favoriteKey(account: Account, room: String): String {
+    // Hash local settings by workspace and member so another login cannot inherit them.
+    private fun roomHash(account: Account, room: String): String {
         val digest = java.security.MessageDigest.getInstance("SHA-256")
         val key = "${account.teamId}/${account.userId}/$room"
-        return "favorite." + Base64.encodeToString(digest.digest(key.toByteArray()), Base64.NO_WRAP)
+        return Base64.encodeToString(digest.digest(key.toByteArray()), Base64.NO_WRAP)
+    }
+
+    private fun favoriteKey(account: Account, room: String) = "favorite." + roomHash(account, room)
+
+    fun roomPreference(account: Account, room: String): RoomPreference {
+        val fields = prefs.getString("notify." + roomHash(account, room), null)?.split('|')
+            ?: return RoomPreference()
+        val mode = NotifyMode.entries.find { it.name == fields.first() }
+        fun stamp(i: Int) = fields.getOrNull(i)?.takeIf { it.matches(Regex("[0-9]{1,14}([.][0-9]{1,9})?")) }
+        return RoomPreference(mode, stamp(1), fields.getOrNull(2)?.toIntOrNull() ?: 0, stamp(3))
+    }
+
+    fun setRoomPreference(account: Account, room: String, pref: RoomPreference) {
+        val key = "notify." + roomHash(account, room)
+        if (pref == RoomPreference()) prefs.edit().remove(key).apply()
+        else prefs.edit().putString(key, listOf(pref.mode?.name.orEmpty(), pref.order.orEmpty(), pref.mentions, pref.pendingAfter.orEmpty())
+            .joinToString("|")).apply()
     }
 
     fun favorite(account: Account, room: String) = prefs.getBoolean(favoriteKey(account, room), false)
@@ -92,7 +109,7 @@ internal class SessionStore(context: Context) {
     }
 
     fun save(session: Session) {
-        val key = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
+        val key = store.getKey(alias, null) as? SecretKey ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
             init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
@@ -101,8 +118,12 @@ internal class SessionStore(context: Context) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key)
         val data = cipher.iv + cipher.doFinal((session.teamId + "\n" + session.token + "\n" + session.workspaceCookie).toByteArray())
-        check(prefs.edit().remove("scheduled").remove("keepActive")
-            .putString("workspace", Base64.encodeToString(data, Base64.NO_WRAP)).commit())
+        // Preferences scoped to a workspace and user can stay. Never transfer an
+        // old account's scheduled status, background service or alert cursors.
+        val replace = prefs.edit().remove("scheduled").remove("keepActive").remove("realTime")
+            .remove("alerts").remove("since").putString("workspace", Base64.encodeToString(data, Base64.NO_WRAP))
+        prefs.all.keys.filter { it.startsWith("seen.") }.forEach { replace.remove(it) }
+        check(replace.commit())
     }
 
     fun load(): Session? {

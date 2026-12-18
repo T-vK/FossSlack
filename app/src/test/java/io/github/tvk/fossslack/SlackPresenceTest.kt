@@ -571,11 +571,90 @@ class SlackPresenceTest {
         }
     }
 
-    private suspend fun subscription(user: String): Long {
+    private suspend fun subscription(vararg users: String): Long {
         val frame = Json.parseToJsonElement(messages.receive()).jsonObject
         assertEquals("presence_sub", frame.getValue("type").jsonPrimitive.content)
-        assertEquals(buildJsonArray { add(user) }, frame["ids"])
+        assertEquals(buildJsonArray { users.forEach { add(it) } }, frame["ids"])
         return frame.getValue("id").jsonPrimitive.long.also { assertTrue(it > 0) }
+    }
+
+    @Test fun liveMembersReplaceTheSubscriptionWithoutDisturbingSelfOrReconnecting() = runBlocking {
+        withTimeout(5_000) {
+            repeat(2) { upgrade() }
+            presence.observeSelf("U1")
+            val job = launch { presence.connect {} }
+            val peer = opened.receive()
+            presence.observeMembers(setOf("U2", "W3", "U1", "C4", "U1,U2", "U" + "A".repeat(100)))
+            assertNull(withTimeoutOrNull(100) { messages.receive() })
+            peer.send("""{"type":"hello"}""")
+            val first = subscription("U1", "U2", "W3")
+            nextTickle()
+            presence.observeMembers(setOf("W3", "U2"))
+            assertNull(withTimeoutOrNull(100) { messages.receive() })
+            peer.send("""{"type":"presence_change","users":["U2","W3","W4",null,{}],"presence":"active"}""")
+            presence.memberPresence.first { it.size == 2 }
+            assertEquals(mapOf("U2" to true, "W3" to true), presence.memberPresence.value)
+            assertNull(presence.selfPresence.value)
+            peer.send("""{"type":"presence_change","user":"W3","presence":"away"}""")
+            presence.memberPresence.first { it["W3"] == false }
+            presence.observeMembers(setOf("U2", "W4"))
+            assertEquals(mapOf("U2" to true), presence.memberPresence.value)
+            subscription("U1", "U2", "W4")
+            peer.send("""{"type":"error","reply_to":$first}""")
+            peer.send("""{"type":"presence_change","user":"W3","presence":"active"}""")
+            peer.send("""{"type":"presence_change","user":"W4","presence":"unknown"}""")
+            peer.send("""{"type":"presence_change","users":["U2","U1"],"presence":"away"}""")
+            presence.memberPresence.first { it["U2"] == false }
+            assertEquals(false, presence.selfPresence.value)
+            assertEquals(mapOf("U2" to false), presence.memberPresence.value)
+            assertEquals(1, server.requestCount)
+
+            presence.networkChanged()
+            stopped.receive()
+            val next = opened.receive()
+            assertTrue(presence.memberPresence.value.isEmpty())
+            assertNull(presence.selfPresence.value)
+            next.send("""{"type":"hello"}""")
+            subscription("U1", "U2", "W4")
+            next.send("""{"type":"presence_change","user":"W4","presence":"active"}""")
+            presence.memberPresence.first { it["W4"] == true }
+            presence.observeMembers(emptySet())
+            assertTrue(presence.memberPresence.value.isEmpty())
+            subscription("U1")
+            next.send("""{"type":"presence_change","users":["W4","U1"],"presence":"active"}""")
+            presence.selfPresence.first { it == true }
+            assertTrue(presence.memberPresence.value.isEmpty())
+            job.cancelAndJoin()
+            stopped.receive()
+        }
+    }
+
+    @Test fun memberCountIsBoundedAndRejectedBatchFallsBackToSelfOnlyOnce() = runBlocking {
+        withTimeout(5_000) {
+            upgrade()
+            presence.observeSelf("W1")
+            presence.observeMembers((1..150).map { "U$it" }.toSet())
+            val job = launch { presence.connect {} }
+            val peer = opened.receive()
+            peer.send("""{"type":"hello"}""")
+            val id = subscription("W1", *(1..100).map { "U$it" }.toTypedArray())
+            nextTickle()
+            peer.send("""{"type":"presence_change","users":["U1","U101"],"presence":"active"}""")
+            presence.memberPresence.first { it.isNotEmpty() }
+            assertEquals(mapOf("U1" to true), presence.memberPresence.value)
+            peer.send("""{"ok":false,"reply_to":$id}""")
+            subscription("W1")
+            assertTrue(presence.memberPresence.value.isEmpty())
+            presence.observeMembers(setOf("U15"))
+            peer.send("""{"type":"presence_change","users":["U15","W1"],"presence":"active"}""")
+            presence.selfPresence.first { it == true }
+            assertTrue(presence.memberPresence.value.isEmpty())
+            assertNull(withTimeoutOrNull(100) { messages.receive() })
+            assertEquals(1, server.requestCount)
+            assertTrue(presence.connected.value)
+            job.cancelAndJoin()
+            stopped.receive()
+        }
     }
 
     @Test fun selfSubscriptionHandlesSingleAndBatchedChangesAndResetsBetweenSockets() = runBlocking {

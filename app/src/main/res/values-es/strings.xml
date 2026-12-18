@@ -1,0 +1,25 @@
+<resources>
+    <string name="language">Idioma</string>
+    <string name="follow_system">Idioma del sistema</string>
+    <string name="own_preview">Tú: %1$s</string>
+    <string name="cancel">Cancelar</string>
+    <string name="error_session">Tu sesión de Slack ha caducado. Vuelve a iniciar sesión.</string>
+    <string name="error_slow">Slack ha limitado las solicitudes. Volveremos a intentarlo en breve.</string>
+    <string name="error_offline">No se puede acceder a Slack. Comprueba tu conexión.</string>
+    <string name="error_denied">Slack ha rechazado esta acción en tu espacio de trabajo.</string>
+    <string name="error_invalid_status">Comprueba el texto y el emoji de tu estado.</string>
+    <string name="error_schedule">Android no ha podido programar este estado. Inténtalo de nuevo.</string>
+    <string name="error_too_long">El mensaje es demasiado largo. Acórtalo e inténtalo de nuevo.</string>
+    <string name="error_failed">Slack no ha podido completar la solicitud (%1$s).</string>
+    <string name="error_thread">Este hilo ya no está disponible.</string>
+    <string name="error_room">Ya no tienes acceso a esta conversación.</string>
+    <string name="error_cancel">No se ha podido cancelar el estado programado.</string>
+    <string name="error_workspace">No se ha podido abrir el espacio de trabajo guardado. Vuelve a iniciar sesión.</string>
+    <string name="error_keystore">No se ha podido guardar tu sesión en el almacén de claves del dispositivo.</string>
+    <string name="error_permissions">Permite las notificaciones en los ajustes de Android para usar el modo Activo o los avisos en segundo plano.</string>
+    <string name="error_channel">Permite la notificación de comprobaciones en segundo plano de FossSlack en los ajustes de Android.</string>
+    <string name="error_service">Android no ha podido iniciar el servicio en segundo plano. Inténtalo de nuevo con FossSlack abierto.</string>
+    <string name="error_external">Este inicio de sesión sale de slack.com. Usa el acceso por correo electrónico de Slack.</string>
+    <string name="error_reload">No se ha podido acceder a Slack. Comprueba la conexión y vuelve a cargar la página.</string>
+    <string name="error_open">Slack aún no ha abierto ningún espacio de trabajo. Elige uno o vuelve a cargar la página.</string>
+</resources>

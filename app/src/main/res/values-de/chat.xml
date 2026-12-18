@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="chat_dismiss_error">Fehlermeldung schließen</string>
+    <string name="chat_back">Zurück</string>
+    <string name="chat_refresh">Aktualisieren</string>
+    <string name="chat_close">Schließen</string>
+
+    <string name="chat_welcome">Deine Channels, Direktnachrichten und Erwähnungen in einer schlanken Slack-App.</string>
+    <string name="chat_sign_in_with_slack">Mit Slack anmelden</string>
+    <string name="chat_sign_in_notice">Du meldest dich auf der Website von Slack an. FossSlack ist eine unabhängige Open-Source-App.</string>
+    <string name="chat_sign_in_to_slack">Bei Slack anmelden</string>
+    <string name="chat_reload">Neu laden</string>
+    <string name="chat_open_workspace">Deinen Workspace öffnen</string>
+    <string name="chat_workspace_url">Workspace-URL (optional)</string>
+    <string name="chat_workspace_example">beispiel.slack.com</string>
+    <string name="chat_workspace_invalid">Gib einen Workspace-Namen oder eine Slack-URL ein.</string>
+    <string name="chat_continue_to_slack">Weiter zu Slack</string>
+    <string name="chat_opening_workspace">Dein Workspace wird geöffnet …</string>
+
+    <string name="chat_thread">Thread</string>
+    <string name="chat_no_messages">Noch keine Nachrichten</string>
+    <string name="chat_retry">Tippe auf „Aktualisieren“, um es erneut zu versuchen.</string>
+    <string name="chat_today">Heute</string>
+    <string name="chat_yesterday">Gestern</string>
+    <string name="chat_jump_to_latest">Zur neuesten Nachricht springen</string>
+    <string name="chat_loading_replies">Antworten werden geladen …</string>
+    <string name="chat_no_replies">Noch keine Antworten</string>
+    <plurals name="chat_replies">
+        <item quantity="one">%1$d Antwort</item>
+        <item quantity="other">%1$d Antworten</item>
+    </plurals>
+    <string name="chat_you">Du</string>
+    <string name="chat_reply_in_thread">Im Thread antworten</string>
+    <string name="chat_view_thread">Thread ansehen</string>
+    <string name="chat_thread_reply">Antwort im Thread</string>
+    <string name="chat_message">Nachricht</string>
+    <string name="chat_write_message">Nachricht schreiben</string>
+    <string name="chat_send_reply">Antwort senden</string>
+    <string name="chat_send_message">Nachricht senden</string>
+    <string name="chat_attachment">[Anhang]</string>
+    <string name="chat_shared_image">Geteiltes Bild</string>
+    <string name="chat_enlarge">Vergrößern</string>
+    <string name="chat_retry_image">Bild erneut laden · %1$s</string>
+
+    <string name="chat_channel_listener">Hintergrundabfragen</string>
+    <string name="chat_channel_messages">Direktnachrichten und Erwähnungen</string>
+    <string name="chat_channel_connection">Verbindungswarnungen</string>
+    <string name="chat_connected">Mit Slack verbunden</string>
+    <string name="chat_reconnecting">Verbindung zu Slack wird wiederhergestellt …</string>
+    <string name="chat_realtime_alerts">%1$s · Echtzeitbenachrichtigungen</string>
+    <string name="chat_background_alerts">%1$s · Benachrichtigungen im Hintergrund</string>
+    <string name="chat_checking_missed">Verbindungsaufbau mit Slack · Suche nach verpassten Nachrichten</string>
+    <string name="chat_checking_messages">Suche nach Direktnachrichten und Erwähnungen</string>
+    <string name="chat_active_on">Modus „Aktiv“ ist eingeschaltet</string>
+    <string name="chat_alerts_on">FossSlack-Benachrichtigungen sind eingeschaltet</string>
+    <string name="chat_use_auto">Auf „Automatisch“ wechseln</string>
+    <string name="chat_stop_all">Alles stoppen</string>
+    <string name="chat_stop">Stoppen</string>
+    <string name="chat_new_message">Neue Nachricht</string>
+    <string name="chat_channel_message">%1$s in #%2$s</string>
+    <string name="chat_connection_lost">Verbindung zu Slack unterbrochen</string>
+    <string name="chat_offline">Seit 30 Sekunden offline. Echtzeitbenachrichtigungen können sich verzögern. Erneuter Verbindungsversuch …</string>
+
+    <string name="chat_notify_title">Chat-Benachrichtigungen</string>
+    <string name="chat_notify_local">Änderungen gelten nur für FossSlack auf diesem Gerät.</string>
+    <string name="chat_notify_slack">Slack-Einstellungen nutzen</string>
+    <string name="chat_notify_all">Alle Aktivitäten</string>
+    <string name="chat_notify_all_hint">Jede Nachricht rückt den Chat unter „Start“ nach oben. Nur Direktnachrichten und Erwähnungen lösen Benachrichtigungen aus.</string>
+    <string name="chat_notify_mentions">Nur Erwähnungen</string>
+    <string name="chat_notify_mentions_hint">Auch im Archiv sichtbar. Nur Erwähnungen rücken den Channel unter „Start“ nach oben oder zählen als ungelesen.</string>
+    <string name="chat_notify_muted">Stummgeschaltet</string>
+    <string name="chat_notify_muted_hint">Von „Start“ ins Archiv verschieben und alle Benachrichtigungen für diesen Chat stummschalten.</string>
+</resources>

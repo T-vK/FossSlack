@@ -1,0 +1,1 @@
+This client connects to the proprietary Slack service.

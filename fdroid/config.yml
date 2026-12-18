@@ -1,0 +1,9 @@
+repo_url: https://t-vk.github.io/FossSlack/fdroid/repo
+repo_name: FossSlack
+repo_description: Signed releases of the unofficial FossSlack Android client.
+repo_icon: icon.png
+repo_keyalias: repo
+keystore: repo.p12
+keystorepass: {env: FDROID_PASSWORD}
+keypass: {env: FDROID_PASSWORD}
+archive_older: 0

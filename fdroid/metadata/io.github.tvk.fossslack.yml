@@ -1,0 +1,11 @@
+Categories:
+  - Internet
+License: GPL-3.0-or-later
+AuthorName: T-vK
+SourceCode: https://github.com/T-vK/FossSlack
+IssueTracker: https://github.com/T-vK/FossSlack/issues
+WebSite: https://github.com/T-vK/FossSlack
+Changelog: https://github.com/T-vK/FossSlack/releases
+AutoName: FossSlack
+AntiFeatures:
+  - NonFreeNet

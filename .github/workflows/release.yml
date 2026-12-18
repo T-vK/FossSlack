@@ -1,0 +1,97 @@
+name: Release and update F-Droid
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: foss-slack-release
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/ci.yml
+
+  package:
+    needs: checks
+    if: >-
+      always() && !cancelled() &&
+      (needs.checks.result == 'success' ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install indexer in a temporary environment
+        run: |
+          python3.12 -m venv "$RUNNER_TEMP/tools"
+          "$RUNNER_TEMP/tools/bin/pip" install --require-hashes -r fdroid/requirements.txt
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/build-tools/35.0.0" >> "$GITHUB_PATH"
+      - name: Download most recent release if one exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir previous
+          latest=$(gh release list --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName // empty')
+          if [[ -n "$latest" ]]; then
+            gh release download "$latest" -D previous -p 'FossSlack-*.apk'
+          fi
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: github.event_name == 'push'
+        with:
+          name: unsigned
+          path: unsigned
+      - name: Sign release, check version and verify signer continuity
+        if: github.event_name == 'push'
+        env:
+          APK_KEYSTORE_BASE64: ${{ secrets.APK_KEYSTORE_BASE64 }}
+          APK_PASSWORD: ${{ secrets.APK_PASSWORD }}
+        run: python3 scripts/release.py sign "$GITHUB_REF_NAME"
+      - name: Build, sign and verify F-Droid repository
+        env:
+          FDROID_KEYSTORE_BASE64: ${{ secrets.FDROID_KEYSTORE_BASE64 }}
+          FDROID_PASSWORD: ${{ secrets.FDROID_PASSWORD }}
+        run: python3 scripts/release.py index
+      - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
+        with:
+          path: site
+      - name: Publish the same signed APK to GitHub Releases
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          options=()
+          if [[ "$GITHUB_REF_NAME" == v0.* ]]; then
+            options+=(--prerelease --title "FossSlack $GITHUB_REF_NAME · Preview")
+          fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes "${options[@]}" dist/*.apk dist/SHA256SUMS
+
+  deploy:
+    needs: package
+    if: always() && needs.package.result == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy signed repository
+        id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4

@@ -1,0 +1,8 @@
+<resources>
+    <style name="Theme.FossSlack" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">#F7FAF9</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:colorAccent">#006B62</item>
+    </style>
+</resources>

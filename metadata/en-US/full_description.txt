@@ -1,0 +1,5 @@
+FossSlack is an unofficial Android client for Slack. Sign in to your Slack workspace, read conversations, send messages and manage your availability.
+
+Receive notifications without Google Play services or Firebase. Android background restrictions and connectivity can affect delivery.
+
+A Slack account and internet connection are required. FossSlack is independent of Slack Technologies.

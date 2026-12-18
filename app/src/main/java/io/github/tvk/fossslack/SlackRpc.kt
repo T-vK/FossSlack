@@ -1,0 +1,57 @@
+package io.github.tvk.fossslack
+
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.*
+import okhttp3.*
+
+/** Only Slack's API can receive the session, even on a redirect. No automatic re-post on I/O failure. */
+internal class SlackRpc(
+    private val session: Session,
+    client: OkHttpClient = OkHttpClient(),
+) : Rpc {
+    private val client = client.newBuilder().callTimeout(25, TimeUnit.SECONDS)
+        .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
+    private val methods = setOf(
+        "auth.test", "users.list", "users.conversations", "users.getPresence", "users.setPresence",
+        "client.counts", "conversations.open", "conversations.info", "conversations.history", "conversations.mark", "chat.postMessage",
+    )
+    override suspend fun call(method: String, args: Map<String, String>): JsonObject = withContext(Dispatchers.IO) {
+        require(method in methods && "token" !in args)
+        val form = FormBody.Builder().apply {
+            args.forEach { (key, value) -> add(key, value) }
+        }.build()
+        val request = Request.Builder()
+            .url("https://slack.com/api/$method")
+            .header("Cookie", session.workspaceCookie)
+            .header("Authorization", "Bearer ${session.token}")
+            .header("User-Agent", "FossSlack/Android")
+            .post(form).build()
+        try {
+            client.newCall(request).execute().use { response ->
+                when (response.code) {
+                    429 -> throw SlackError("ratelimited", response.header("Retry-After")?.toIntOrNull() ?: 60)
+                    401 -> throw SlackError("invalid_auth")
+                }
+                if (!response.isSuccessful) throw SlackError("http_${response.code}")
+                val result = Json.parseToJsonElement(response.body?.string() ?: throw SlackError("invalid_response")) as? JsonObject
+                    ?: throw SlackError("invalid_response")
+                if ((result["ok"] as? JsonPrimitive)?.booleanOrNull != true) {
+                    val code = (result["error"] as? JsonPrimitive)?.contentOrNull
+                    throw SlackError(code?.takeIf { it.matches(Regex("[a-z_]{1,60}")) } ?: "invalid_response")
+                }
+                if (method == "auth.test" && (result["team_id"] as? JsonPrimitive)?.content != session.teamId) {
+                    throw SlackError("wrong_workspace")
+                }
+                result
+            }
+        } catch (_: IOException) {
+            throw SlackError("offline")
+        } catch (_: SerializationException) {
+            throw SlackError("invalid_response")
+        }
+    }
+}

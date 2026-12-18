@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FossSlack · F-Droid repository</title>
+<style>
+  :root { color-scheme: light dark; font: 1.05rem/1.6 system-ui, sans-serif }
+  main { margin: 4vh auto; max-width: 34rem; padding: 1rem }
+  img { border-radius: 22% }
+  .qr { float: right; border-radius: 8%; margin: 0 0 .75rem 1rem }
+  @media (max-width: 470px) { .qr { display: none } }
+  h1 { margin: .5rem 0 0; letter-spacing: -.04em }
+  a { color: light-dark(#07645c,#6ce0cc) }
+  .add { display: inline-block; padding: .7rem 1.2rem; background: #07645c; color: white; border-radius: .7rem; font-weight: 650; text-decoration: none }
+  code { display: block; overflow-wrap: anywhere; padding: 1rem; border: 1px solid #8888; border-radius: .6rem }
+</style>
+<main>
+  <img class="qr" src="https://t-vk.github.io/FossSlack/fdroid/repository.png" width="192" height="192" alt="Scan to add the signed F-Droid repository">
+  <img src="https://t-vk.github.io/FossSlack/fdroid/icon.png" width="82" height="82" alt="">
+  <h1>FossSlack</h1>
+  <p>An unofficial Android client for Slack. Follow channels, send messages and receive alerts without Google Play services. This repository distributes preview builds.</p>
+  <p><a class="add" href="@URL@?fingerprint=@FINGERPRINT@">Add to F-Droid</a></p>
+  <p>Or open F-Droid → Settings → Repositories → + and paste this address, including the signing fingerprint.</p>
+  <code>@URL@?fingerprint=@FINGERPRINT@</code>
+  <p><a href="https://github.com/T-vK/FossSlack">Source code</a> · <a href="https://github.com/T-vK/FossSlack/releases">Download APK</a></p>
+</main>
+</html>

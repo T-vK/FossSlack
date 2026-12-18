@@ -1,0 +1,90 @@
+package io.github.tvk.fossslack
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import android.webkit.CookieManager
+import android.webkit.WebStorage
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/** Only this app's own, explicitly signed-in workspace. Never log session material. */
+internal class Session(val token: String, val teamId: String, val workspaceCookie: String) {
+    init {
+        require(token.matches(Regex("xoxc-[A-Za-z0-9._-]{8,4096}")))
+        require(workspaceCookie.matches(Regex("d=[!-~]{4,8192}")) && ';' !in workspaceCookie)
+        require(teamId.matches(Regex("T[A-Z0-9]+")))
+    }
+}
+
+internal class SessionStore(context: Context) {
+    private val prefs = context.getSharedPreferences("private", Context.MODE_PRIVATE)
+    private val alias = "FossSlack.workspace"
+    private val store get() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+
+    var alerts: Boolean
+        get() = prefs.getBoolean("alerts", false)
+        set(value) {
+            if (value == alerts) return
+            val update = prefs.edit().putBoolean("alerts", value)
+            prefs.all.keys.filter { it.startsWith("seen.") }.forEach { update.remove(it) }
+            if (value) update.putLong("since", System.currentTimeMillis()) else update.remove("since")
+            update.apply()
+        }
+
+    // Only timestamps and hashed room identifiers are needed to catch up after a process restart.
+    fun alertTracker(): Alerts {
+        val now = System.currentTimeMillis()
+        val since = prefs.getLong("since", now).coerceIn(now - 86_400_000L, now)
+        fun key(id: String): String {
+            val hash = java.security.MessageDigest.getInstance("SHA-256").digest(id.toByteArray())
+            return "seen." + Base64.encodeToString(hash, Base64.NO_WRAP)
+        }
+        return Alerts(
+            since.toBigDecimal().movePointLeft(3).toPlainString(),
+            load = { prefs.getString(key(it), null) },
+            save = { id, ts -> if (alerts) prefs.edit().putString(key(id), ts).apply() },
+        )
+    }
+
+    fun save(session: Session) {
+        val key = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
+            init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
+            generateKey()
+        }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key)
+        val data = cipher.iv + cipher.doFinal((session.teamId + "\n" + session.token + "\n" + session.workspaceCookie).toByteArray())
+        check(prefs.edit().putString("workspace", Base64.encodeToString(data, Base64.NO_WRAP)).commit())
+    }
+
+    fun load(): Session? {
+        val encoded = prefs.getString("workspace", null) ?: return null
+        val data = Base64.decode(encoded, Base64.NO_WRAP)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, store.getKey(alias, null) as SecretKey, GCMParameterSpec(128, data, 0, 12))
+        val plain = cipher.doFinal(data, 12, data.size - 12).decodeToString()
+        val (team, token, cookie) = plain.split('\n')
+        return Session(token, team, cookie)
+    }
+
+    fun clear() {
+        prefs.edit().clear().apply()
+        runCatching { store.deleteEntry(alias) }
+        clearBrowser()
+    }
+
+    fun clearBrowser() {
+        CookieManager.getInstance().removeAllCookies { CookieManager.getInstance().flush() }
+        WebStorage.getInstance().deleteAllData()
+        android.webkit.WebViewDatabase.getInstance(appContext).clearHttpAuthUsernamePassword()
+    }
+
+    private val appContext = context.applicationContext
+}

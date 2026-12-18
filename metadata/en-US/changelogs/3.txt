@@ -1,0 +1,3 @@
+• Home combines chats and channels with avatars, recent messages, friendly dates and unread badges.
+• Tap your profile to edit status or availability. Pull down to refresh. Hold a chat to add it to Favorites.
+• Optional real-time alerts for DMs and mentions, reconnects and a warning after 30 seconds offline. This mode increases battery use.

@@ -3,10 +3,12 @@ package io.github.tvk.fossslack
 import java.net.Proxy
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -32,8 +34,8 @@ class SlackPresenceTest {
     private val now = AtomicLong(100_000L)
     private val presence = SlackPresence(session, client, now::get)
     private val connected = CompletableDeferred<Unit>()
-    private val opened = CompletableDeferred<WebSocket>()
-    private val stopped = CompletableDeferred<Unit>()
+    private val opened = Channel<WebSocket>(Channel.UNLIMITED)
+    private val stopped = Channel<Unit>(Channel.UNLIMITED)
     private val messages = Channel<String>(Channel.UNLIMITED)
 
     @After fun finish() { server.shutdown() }
@@ -41,7 +43,7 @@ class SlackPresenceTest {
     private fun upgrade() {
         server.enqueue(MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                opened.complete(webSocket)
+                opened.trySend(webSocket)
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
@@ -53,12 +55,12 @@ class SlackPresenceTest {
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                stopped.complete(Unit)
+                stopped.trySend(Unit)
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 // Immediate cancellation can end the transport without a close frame.
-                stopped.complete(Unit)
+                stopped.trySend(Unit)
             }
         }))
     }
@@ -74,7 +76,7 @@ class SlackPresenceTest {
         withTimeout(5_000) {
             upgrade()
             val job = launch { presence.connect { connected.complete(Unit) } }
-            val peer = opened.await()
+            val peer = opened.receive()
             val request = original.await()
             // OkHttp normalizes wss to https before passing it to interceptors.
             assertEquals("https", request.url.scheme)
@@ -85,8 +87,10 @@ class SlackPresenceTest {
             assertEquals(session.workspaceCookie, request.header("Cookie"))
             assertFalse(request.url.query.orEmpty().contains(session.workspaceCookie))
             assertFalse(connected.isCompleted)
+            assertFalse(presence.connected.value)
             assertTrue(peer.send("""{"type":"hello"}"""))
             connected.await()
+            assertTrue(presence.connected.value)
             val focus = nextTickle()
             assertEquals("focus", focus.getValue("reason").jsonPrimitive.content)
 
@@ -97,7 +101,8 @@ class SlackPresenceTest {
             presence.userInteraction()
             assertNotEquals(focus["id"], nextTickle()["id"])
             job.cancelAndJoin()
-            stopped.await()
+            stopped.receive()
+            assertFalse(presence.connected.value)
             assertEquals(1, server.requestCount)
         }
     }
@@ -108,7 +113,7 @@ class SlackPresenceTest {
             val changes = Channel<String>(Channel.UNLIMITED)
             val collector = launch { presence.changes.collect { changes.send(it) } }
             val job = launch { presence.connect { connected.complete(Unit) } }
-            val peer = opened.await()
+            val peer = opened.receive()
             peer.send("""{"type":"message","channel":"DBEFORE"}""")
             peer.send("""{"type":"hello"}""")
             connected.await()
@@ -120,7 +125,7 @@ class SlackPresenceTest {
             assertEquals("C1", changes.receive())
             job.cancelAndJoin()
             collector.cancelAndJoin()
-            stopped.await()
+            stopped.receive()
         }
     }
 
@@ -128,13 +133,159 @@ class SlackPresenceTest {
         withTimeout(5_000) {
             upgrade()
             val job = launch { presence.connect { connected.complete(Unit) } }
-            opened.await()
+            opened.receive()
             presence.userInteraction()
             job.cancelAndJoin()
-            stopped.await()
+            stopped.receive()
             assertFalse(connected.isCompleted)
+            assertFalse(presence.connected.value)
             assertTrue(messages.tryReceive().isFailure)
             assertEquals(1, server.requestCount)
+        }
+    }
+
+    @Test fun backgroundReceivesValidatedMessagesButOnlyFocusAndLiveInputSignalActivity() = runBlocking {
+        withTimeout(5_000) {
+            upgrade()
+            presence.foreground(false)
+            val frames = Channel<JsonObject>(Channel.UNLIMITED)
+            val collector = launch { presence.events.collect { frames.send(it) } }
+            val callbacks = Channel<Unit>(Channel.UNLIMITED)
+            val job = launch { presence.connect { callbacks.trySend(Unit) } }
+            val peer = opened.receive()
+            peer.send("""{"type":"message","channel":"DBEFORE","ts":"1.0"}""")
+            peer.send("""{"type":"hello"}""")
+            callbacks.receive()
+            assertTrue(presence.connected.value)
+            presence.userInteraction()
+            peer.send("""{"type":"message","channel":"D1","ts":"broken"}""")
+            peer.send("""{"type":"message","channel":"bad","ts":"2.0"}""")
+            peer.send("""{"type":"user_typing","channel":"D1","ts":"3.0"}""")
+            val valid = """{"type":"message","channel":"D1","ts":"4.0","user":"U2","text":"Hello"}"""
+            peer.send(valid)
+            assertEquals(Json.parseToJsonElement(valid), frames.receive())
+            assertNull(withTimeoutOrNull(100) { messages.receive() })
+
+            presence.foreground(true)
+            callbacks.receive()
+            assertEquals("focus", nextTickle().getValue("reason").jsonPrimitive.content)
+            now.addAndGet(25_000)
+            presence.userInteraction() // queued, then hidden before the coroutine consumes it
+            presence.foreground(false)
+            presence.userInteraction()
+            assertNull(withTimeoutOrNull(100) { messages.receive() })
+            assertTrue(presence.connected.value)
+            assertEquals(1, server.requestCount)
+            job.cancelAndJoin()
+            collector.cancelAndJoin()
+            stopped.receive()
+            assertFalse(presence.connected.value)
+        }
+    }
+
+    @Test fun missingOrStaleHeartbeatReplyClosesTheSocketAndNetworkRecoveryBypassesBackoff() = runBlocking {
+        withTimeout(5_000) {
+            val socket = SlackPresence(session, client, now::get, heartbeatMillis = 300)
+            socket.foreground(false)
+            upgrade()
+            upgrade()
+            val job = launch { socket.connect {} }
+            val peer = opened.receive()
+            peer.send("""{"type":"hello"}""")
+            socket.connected.first { it }
+            val ping = Json.parseToJsonElement(messages.receive()).jsonObject
+            assertEquals("ping", ping.getValue("type").jsonPrimitive.content)
+            val reply = """{"type":"pong","reply_to":${ping.getValue("id")}}"""
+            peer.send(reply)
+            val second = Json.parseToJsonElement(messages.receive()).jsonObject
+            assertNotEquals(ping["id"], second["id"])
+            peer.send(reply) // an old response must not keep an unresponsive connection alive
+            socket.connected.first { !it }
+            stopped.receive()
+            socket.networkChanged()
+            val newPeer = withTimeout(1_500) { opened.receive() }
+            assertFalse(socket.connected.value)
+            newPeer.send("""{"type":"hello"}""")
+            socket.connected.first { it }
+            job.cancelAndJoin()
+            stopped.receive()
+            assertFalse(socket.connected.value)
+            assertEquals(2, server.requestCount)
+        }
+    }
+
+    @Test fun routeChangeReplacesTheSocketWithoutInventingAForegroundTransition() = runBlocking {
+        withTimeout(5_000) {
+            upgrade()
+            upgrade()
+            val job = launch { presence.connect {} }
+            opened.receive().send("""{"type":"hello"}""")
+            presence.connected.first { it }
+            nextTickle()
+            presence.networkChanged()
+            val next = opened.receive()
+            stopped.receive()
+            assertFalse(presence.connected.value)
+            next.send("""{"type":"hello"}""")
+            presence.connected.first { it }
+            assertNull(withTimeoutOrNull(100) { messages.receive() })
+            job.cancelAndJoin()
+            stopped.receive()
+            assertFalse(presence.connected.value)
+        }
+    }
+
+    @Test fun networkChangesCannotSkipSlacksRetryAfter() = runBlocking {
+        withTimeout(5_000) {
+            val idle = CompletableDeferred<Unit>()
+            client.dispatcher.idleCallback = Runnable { idle.complete(Unit) }
+            server.enqueue(MockResponse().setResponseCode(429).addHeader("Retry-After", "60"))
+            upgrade()
+            val job = launch { presence.connect {} }
+            idle.await()
+            presence.networkChanged()
+            assertNull(withTimeoutOrNull(150) { opened.receive() })
+            assertEquals(1, server.requestCount)
+            assertFalse(presence.connected.value)
+            now.addAndGet(60_000)
+            presence.networkChanged()
+            val peer = withTimeout(1_500) { opened.receive() }
+            peer.send("""{"type":"hello"}""")
+            presence.connected.first { it }
+            job.cancelAndJoin()
+            stopped.receive()
+            assertFalse(presence.connected.value)
+        }
+    }
+
+    @Test fun immediateStopAndRestartCannotEraseNewConnectionStateOrInput() = runBlocking {
+        withTimeout(5_000) {
+            upgrade()
+            upgrade()
+            val first = launch { presence.connect {} }
+            opened.receive().send("""{"type":"hello"}""")
+            presence.connected.first { it }
+            nextTickle()
+            presence.foreground(false)
+            first.cancel()
+            // Start the replacement before giving the old job a chance to release its socket.
+            val next = launch(start = CoroutineStart.UNDISPATCHED) { presence.connect {} }
+            val peer = opened.receive()
+            first.join()
+            stopped.receive()
+            assertFalse(presence.connected.value)
+            peer.send("""{"type":"hello"}""")
+            presence.connected.first { it }
+            assertNull(withTimeoutOrNull(100) { messages.receive() })
+            presence.foreground(true)
+            assertEquals("focus", nextTickle().getValue("reason").jsonPrimitive.content)
+            now.addAndGet(25_000)
+            presence.userInteraction()
+            assertEquals("keydown", nextTickle().getValue("reason").jsonPrimitive.content)
+            assertTrue(presence.connected.value)
+            next.cancelAndJoin()
+            stopped.receive()
+            assertFalse(presence.connected.value)
         }
     }
 

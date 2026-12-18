@@ -70,6 +70,7 @@ class JourneyTest {
                 }
                 ui.onNodeWithText("Yes & tomorrow").assertIsDisplayed()
                 ui.onNodeWithTag("back").performClick()
+                ui.onNodeWithTag("more").performClick()
                 ui.onNodeWithTag("account").performClick()
                 ui.onNodeWithTag("presence").performScrollTo().assertIsOff().performClick()
                 ui.onNodeWithTag("presence").assertIsOn().performClick()
@@ -113,6 +114,7 @@ class JourneyTest {
                 requireNotNull(listener()).actions.single().actionIntent.send()
                 ui.waitUntil(10_000) { !controller.state.value.alerts && listener() == null }
                 ui.onNodeWithTag("back").performClick()
+                ui.onNodeWithTag("more").performClick()
                 ui.onNodeWithTag("account").performClick()
                 ui.onNodeWithTag("alerts").performScrollTo().assertIsOff()
                 ui.onNodeWithTag("logout").performScrollTo().performClick()

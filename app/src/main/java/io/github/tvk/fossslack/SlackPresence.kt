@@ -1,141 +1,195 @@
 package io.github.tvk.fossslack
 
 import kotlinx.coroutines.*
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
 import okhttp3.*
-import java.util.concurrent.atomic.AtomicReference
 
-/**
- * One foreground Slack connection. Message events invalidate the corresponding history.
- * Slack’s Web API remains authoritative. Polling still catches up after gaps or disconnects.
- */
+private val eventRoom = Regex("[CDG][A-Z0-9]{1,32}")
+private val eventTimestamp = Regex("[0-9]{1,14}(?:\\.[0-9]{1,9})?")
+private const val ACTIVITY_INTERVAL = 20_000L
+
+/** One gateway per signed-in session. Background alerts consume events without signaling input. */
 internal class SlackPresence(
     private val session: Session,
     client: OkHttpClient = OkHttpClient(),
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val heartbeatMillis: Long = 10_000L,
 ) : PresenceConnection {
     // The web gateway requires the session in the handshake URL. Never follow a
     // redirect, pass the URL to a logger, or surface transport exceptions to the UI.
     private val client = client.newBuilder().followRedirects(false).followSslRedirects(false)
         .retryOnConnectionFailure(false).build()
-    private val input = AtomicReference<Channel<Unit>?>(null)
+    private val owner = Mutex()
+    private val network = MutableStateFlow(0L)
+    private var retryAt = 0L
+    private val online = MutableStateFlow(false)
+    override val connected = online.asStateFlow()
 
     override val changes = MutableSharedFlow<String>(
         extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
+    // No replay or persistence. A missing or slow subscriber can catch up via the Web API.
+    override val events = MutableSharedFlow<JsonObject>(
+        extraBufferCapacity = 32, onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
 
-    override fun userInteraction() {
-        input.get()?.trySend(Unit)
+    // An event belongs to one uninterrupted foreground session. A pending tap
+    // cannot cross a pause/resume boundary, even if both changes occur in one main-loop turn.
+    private class Focus(val started: Long) { var lastSignal: Long? = null }
+    private val lock = Any()
+    private var visible = true
+    private var focus: Focus? = null
+    private var input: Channel<Focus>? = null
+
+    override fun foreground(visible: Boolean) {
+        synchronized(lock) {
+            if (this.visible == visible) return
+            this.visible = visible
+            focus = if (visible) Focus(clock()) else null
+            focus?.let { input?.trySend(it) }
+        }
     }
 
-    override suspend fun connect(onConnected: () -> Unit) {
-        val focusTime = clock()
-        var backoff = 2_000L
-        while (currentCoroutineContext().isActive) {
-            val start = clock()
-            val listener = Gateway()
-            val url = HttpUrl.Builder().scheme("https").host("wss-primary.slack.com")
-                .addQueryParameter("token", session.token)
-                .addQueryParameter("gateway_server", session.teamId + "-1")
-                .addQueryParameter("slack_client", "desktop")
-                .addQueryParameter("batch_presence_aware", "1")
-                .build()
-            val request = Request.Builder().url(url)
-                .header("Cookie", session.workspaceCookie)
-                .header("Origin", "https://app.slack.com")
-                .header("User-Agent", "FossSlack/Android").build()
-            val socket = client.newWebSocket(request, listener)
-            try {
-                if (withTimeoutOrNull(15_000) { listener.hello.await() } == true) {
-                    listen(socket, listener, focusTime, onConnected)
+    override fun userInteraction() {
+        synchronized(lock) { focus?.let { input?.trySend(it) } }
+    }
+
+    override fun networkChanged() {
+        network.update { it + 1 }
+    }
+
+    override suspend fun connect(onConnected: () -> Unit) = owner.withLock {
+        synchronized(lock) { focus = if (visible) Focus(clock()) else null }
+        // A new route cancels a stale handshake, socket or ordinary backoff.
+        // collectLatest waits for teardown before starting the replacement.
+        network.collectLatest {
+            var backoff = 2_000L
+            while (currentCoroutineContext().isActive) {
+                delay(retryAt - clock()) // Server cooldown survives route changes and controller restarts.
+                retryAt = 0L
+                val start = clock()
+                val gateway = Gateway()
+                val socket = client.newWebSocket(request(), gateway)
+                try {
+                    if (withTimeoutOrNull(15_000) { gateway.hello.await() } == true && !gateway.closed.isCompleted) {
+                        listen(socket, gateway, onConnected)
+                    }
+                } finally {
+                    online.value = false
+                    gateway.terminate()
+                    socket.cancel()
+                    if (gateway.retryAfter > 0) retryAt = clock() + gateway.retryAfter
                 }
-            } finally {
-                socket.cancel()
+                if (clock() - start >= 60_000) backoff = 2_000L
+                delay(backoff)
+                backoff = (backoff * 2).coerceAtMost(30_000L)
             }
-            if (clock() - start >= 60_000) backoff = 2_000L
-            delay(maxOf(backoff, listener.retryAfter))
-            backoff = (backoff * 2).coerceAtMost(120_000L)
         }
+    }
+
+    private fun request(): Request {
+        val url = HttpUrl.Builder().scheme("https").host("wss-primary.slack.com")
+            .addQueryParameter("token", session.token)
+            .addQueryParameter("gateway_server", session.teamId + "-1")
+            .addQueryParameter("slack_client", "desktop")
+            .addQueryParameter("batch_presence_aware", "1")
+            .build()
+        return Request.Builder().url(url)
+            .header("Cookie", session.workspaceCookie)
+            .header("Origin", "https://app.slack.com")
+            .header("User-Agent", "FossSlack/Android").build()
     }
 
     private suspend fun listen(
         socket: WebSocket,
         gateway: Gateway,
-        focusTime: Long,
         onConnected: () -> Unit,
     ) = coroutineScope {
         var id = 0L
-        fun send(type: String, reason: String? = null) {
+        fun send(type: String, reason: String? = null): Long = synchronized(lock) {
             val frame = buildJsonObject {
                 put("type", type)
                 put("id", ++id)
                 if (reason != null) put("reason", reason)
             }
-            if (!socket.send(frame.toString())) gateway.closed.complete(Unit)
+            if (!socket.send(frame.toString())) gateway.terminate()
+            id
         }
-        // A reconnect minutes later is not a new focus event.
-        val now = clock()
-        var lastSignal = focusTime
-        if (now - focusTime < 20_000) {
-            send("tickle", "focus")
-            lastSignal = now
+
+        fun signal(window: Focus, interaction: Boolean): Boolean = synchronized(lock) {
+            if (focus !== window || gateway.closed.isCompleted) return false
+            val now = clock()
+            val last = window.lastSignal
+            val fresh = last == null && now - window.started < ACTIVITY_INTERVAL
+            if (!fresh && (!interaction || last != null && now - last < ACTIVITY_INTERVAL)) return false
+            send("tickle", if (fresh) "focus" else "keydown")
+            window.lastSignal = now
+            last == null || now - last >= 60_000
         }
-        val events = Channel<Unit>(Channel.CONFLATED)
-        input.set(events)
-        val activity = launch {
-            for (event in events) {
-                val time = clock()
-                val elapsed = time - lastSignal
-                if (elapsed < 20_000) continue
-                send("tickle", "keydown")
-                lastSignal = time
-                if (elapsed >= 60_000) onConnected() // Recheck after returning from idle.
-            }
-        }
-        val heartbeat = launch {
-            while (isActive) {
-                delay(10_000)
-                send("ping")
-                if (withTimeoutOrNull(10_000) { gateway.pongs.receive() } == null) {
-                    gateway.closed.complete(Unit)
-                    break
-                }
-            }
+
+        val inputs = Channel<Focus>(Channel.CONFLATED)
+        synchronized(lock) {
+            input = inputs
+            // A reconnect by itself is not a new focus event.
+            focus?.let { signal(it, interaction = false) }
         }
         try {
+            if (gateway.closed.isCompleted) return@coroutineScope
+            online.value = true
             onConnected()
+            launch {
+                for (window in inputs) {
+                    if (signal(window, interaction = true)) onConnected()
+                }
+            }
+            val heartbeat = launch {
+                while (isActive) {
+                    delay(heartbeatMillis)
+                    val ping = send("ping")
+                    val answered = withTimeoutOrNull(heartbeatMillis) {
+                        while (gateway.pongs.receive() != ping) { /* stale reply */ }
+                        true
+                    }
+                    if (answered == null) {
+                        gateway.terminate()
+                        break
+                    }
+                }
+            }
             gateway.closed.await()
-        } finally {
-            input.compareAndSet(events, null)
-            events.close()
-            activity.cancel()
             heartbeat.cancel()
+        } finally {
+            synchronized(lock) { input = null }
+            inputs.cancel()
         }
     }
 
     private inner class Gateway : WebSocketListener() {
         val hello = CompletableDeferred<Boolean>()
         val closed = CompletableDeferred<Unit>()
-        val pongs = Channel<Unit>(Channel.CONFLATED)
+        val pongs = Channel<Long>(Channel.CONFLATED)
         @Volatile var retryAfter = 0L
 
         override fun onMessage(webSocket: WebSocket, text: String) {
-            // Keep only the room ID, never message bodies. Background delivery is independent.
-            if (text.length > 1_048_576) return
+            if (closed.isCompleted || text.length > 1_048_576) return
             val frame = runCatching { Json.parseToJsonElement(text) }.getOrNull() as? JsonObject ?: return
+            if (closed.isCompleted) return
             when ((frame["type"] as? JsonPrimitive)?.content) {
                 "hello" -> hello.complete(true)
-                "pong" -> pongs.trySend(Unit)
+                "pong" -> (frame["reply_to"] as? JsonPrimitive)?.longOrNull?.let { pongs.trySend(it) }
                 "message" -> {
                     val room = (frame["channel"] as? JsonPrimitive)?.contentOrNull
-                    if (hello.isCompleted && room != null && room.matches(Regex("[CDG][A-Z0-9]{1,32}"))) {
-                        changes.tryEmit(room)
-                    }
+                    if (!hello.isCompleted || room == null || !eventRoom.matches(room)) return
+                    val ts = (frame["ts"] as? JsonPrimitive)?.contentOrNull
+                    if (ts != null && eventTimestamp.matches(ts)) events.tryEmit(frame)
+                    changes.tryEmit(room)
                 }
-                "error" -> terminate()
+                "error", "goodbye" -> terminate()
             }
         }
 
@@ -149,9 +203,9 @@ internal class SlackPresence(
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) = terminate()
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = terminate()
 
-        private fun terminate() {
-            hello.complete(false)
+        fun terminate() {
             closed.complete(Unit)
+            hello.complete(false)
         }
     }
 }

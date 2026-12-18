@@ -20,6 +20,16 @@ internal class Alerts(
         }
     }
 
+    // WebSocket and polling share the same cursor. A concurrent history request
+    // rechecks it after network I/O, so a live delivery cannot be posted twice.
+    fun live(room: Room, message: Message, visible: Boolean, post: (Room, Message) -> Unit) {
+        val ts = message.id.toBigDecimal()
+        if (message.mine || (!room.direct && !message.mentionsMe) ||
+            ts <= room.lastRead.toBigDecimal() || ts <= cursor(room.id).toBigDecimal()) return
+        if (!visible) post(room, message)
+        read(room.id, message.id)
+    }
+
     suspend fun poll(
         rooms: List<Room>,
         slack: Slack,

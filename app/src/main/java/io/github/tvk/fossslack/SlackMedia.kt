@@ -20,7 +20,7 @@ private fun HttpUrl.trustedMedia(): Boolean {
         host == "a.slack-imgs.com" || host == "b.slack-imgs.com"
 }
 
-private fun String.mediaUrl() = takeIf { length <= 8192 && toHttpUrlOrNull()?.trustedMedia() == true }
+internal fun String.mediaUrl() = takeIf { length <= 8192 && toHttpUrlOrNull()?.trustedMedia() == true }
 private fun JsonObject.text(key: String) = (get(key) as? JsonPrimitive)?.contentOrNull.orEmpty()
 private fun JsonObject.rows(key: String) = (get(key) as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
 

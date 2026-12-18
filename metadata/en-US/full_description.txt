@@ -1,5 +1,5 @@
 FossSlack is an unofficial Android client for Slack. Sign in to your Slack workspace, read conversations, reply in threads, view images, and set your status and availability.
 
-Receive notifications without Google Play services or Firebase. Android background restrictions and connectivity can affect delivery.
+Sort chats by recent activity, filter unread messages and save favorites. Choose regular checks or real-time alerts without Google Play services or Firebase. Real-time mode increases battery use. Android background restrictions and connectivity can affect delivery.
 
 A Slack account and internet connection are required. FossSlack is independent of Slack Technologies.

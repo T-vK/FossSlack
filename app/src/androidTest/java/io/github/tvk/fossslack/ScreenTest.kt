@@ -1,5 +1,6 @@
 package io.github.tvk.fossslack
 
+import android.graphics.Bitmap
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
@@ -16,6 +17,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 
 @RunWith(AndroidJUnit4::class)
 class ScreenTest {
@@ -53,6 +56,10 @@ class ScreenTest {
             roomScreen = null
         }
         override fun refresh() { refreshes++ }
+        override fun toggleFavorite(room: Room) {
+            val ids = screen.favorites
+            screen = screen.copy(favorites = if (room.id in ids) ids - room.id else ids + room.id)
+        }
         override fun loadStatus() { statusLoads++ }
         override fun saveStatus(status: ProfileStatus, startsAt: Long) {
             screen = when {
@@ -71,6 +78,9 @@ class ScreenTest {
             screen = screen.copy(inbox = screen.inbox!!.copy(presence = value, active = value == Presence.AUTO))
         }
         override fun alerts(enabled: Boolean) { screen = screen.copy(alerts = enabled) }
+        override fun realTime(enabled: Boolean) {
+            screen = screen.copy(realTime = enabled, alerts = enabled || screen.alerts)
+        }
         override fun dismissError() { screen = screen.copy(error = null) }
     }
     private fun show(initial: Screen = workspace) {
@@ -83,23 +93,108 @@ class ScreenTest {
         ui.setContent { FossSlackScreen(screen, actions) }
     }
 
+    private fun openStatus(expected: String? = null) {
+        val profile = ui.onNodeWithTag("profile")
+        if (expected != null) profile.assertTextContains(expected)
+        profile.performClick()
+        ui.onNodeWithTag("edit-status").performScrollTo().performClick()
+    }
+
     @Test fun loginSearchAndFilterByUnread() {
         show(Screen(checkingLogin = false))
         ui.onNodeWithTag("login").performClick()
         ui.runOnIdle { assertEquals(workspace, screen) }
         ui.onNodeWithText("Example").assertIsDisplayed()
+        ui.onNodeWithTag("more").performClick()
         ui.onNodeWithTag("refresh").performClick()
         ui.runOnIdle { assertEquals(1, refreshes) }
         ui.onNodeWithTag("unread").performClick()
         ui.onNodeWithTag("room-D1").assertDoesNotExist()
         ui.onNodeWithTag("room-C2").assertIsDisplayed()
-        ui.onNodeWithTag("unread").performClick()
+        ui.onNodeWithTag("home").performClick()
         ui.onNodeWithTag("search").performTextInput("sAm")
         ui.onNodeWithTag("room-C2").assertDoesNotExist()
         ui.onNodeWithTag("room-D1").performClick()
         ui.runOnIdle { assertEquals(dm, screen.room) }
         ui.onNodeWithTag("back").performClick()
         ui.onNodeWithTag("room-D1").assertIsDisplayed()
+    }
+
+    @Test fun mixedChatListUsesFullTimestampPreviewsAndUnreadBounds() {
+        val yesterday = LocalDate.now().minusDays(1).atTime(12, 0).atZone(ZoneId.systemDefault()).toEpochSecond()
+        val previous = dm.copy(latest = "$yesterday.100001", preview = "Thanks!", unread = 3, unreadExact = false)
+        val newer = channel.copy(latest = "$yesterday.100002", preview = "Sam: On track")
+        val oldest = Room("C3", "news", direct = false)
+        show(workspace.copy(inbox = workspace.inbox!!.copy(rooms = listOf(oldest, previous, newer))))
+        val rows = listOf("room-C2", "room-D1", "room-C3").map {
+            ui.onNodeWithTag(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        }
+        assertTrue(rows.zipWithNext().all { (first, next) -> first.bottom <= next.top })
+        ui.onNodeWithTag("room-C2").assertTextContains("Sam: On track").assertTextContains("2")
+            .assertContentDescriptionContains("1 mention")
+        ui.onNodeWithTag("room-D1").assertTextContains("Thanks!").assertTextContains("Yesterday")
+            .assertTextContains("3+").assertContentDescriptionContains("At least 3 unread")
+        ui.onNodeWithTag("time-C3", useUnmergedTree = true).assertDoesNotExist()
+        ui.onNodeWithTag("rooms").performTouchInput { swipeDown() }
+        ui.runOnIdle { assertEquals(1, refreshes) }
+    }
+
+    @Test fun latestPreviewAppearsAtTheTopWithoutLosingAReadersPosition() {
+        val original = List(48) { Room("C$it", "Channel $it", false, latest = "${1000 - it}.00") }
+        val inbox = workspace.inbox!!.copy(rooms = original)
+        show(workspace.copy(inbox = inbox))
+        ui.onNodeWithTag("room-C0").assertIsDisplayed()
+        val updated = original.dropLast(1) + original.last().copy(latest = "2000.00", preview = "Just arrived")
+        ui.runOnIdle { screen = screen.copy(inbox = inbox.copy(rooms = updated)) }
+        ui.onNodeWithText("Just arrived").assertIsDisplayed()
+        ui.onNodeWithTag("rooms").performScrollToIndex(22)
+        ui.onNodeWithTag("room-C21").assertIsDisplayed()
+        val next = updated.map { if (it.id == "C45") it.copy(latest = "3000.00") else it }
+        ui.runOnIdle { screen = screen.copy(inbox = inbox.copy(rooms = next)) }
+        ui.onNodeWithTag("room-C21").assertIsDisplayed().performClick()
+        ui.onNodeWithTag("back").performClick()
+        ui.onNodeWithTag("room-C21").assertIsDisplayed()
+    }
+
+    @Test fun longPressTogglesFavoritesAndOpeningChatPreservesSelectedTab() {
+        show()
+        ui.onNodeWithTag("favorites").performClick().assertIsSelected()
+        ui.onNodeWithText("Touch and hold a chat on Home to add it here.").assertIsDisplayed()
+        ui.onNodeWithTag("home").performClick()
+        ui.onNodeWithTag("room-D1").performTouchInput { longClick() }
+        ui.onNodeWithTag("room-D1").assertContentDescriptionContains("Favorite")
+        ui.onNodeWithTag("favorites").performClick()
+        ui.onNodeWithTag("room-C2").assertDoesNotExist()
+        ui.onNodeWithTag("room-D1").performClick()
+        ui.onNodeWithTag("back").performClick()
+        ui.onNodeWithTag("favorites").assertIsSelected()
+        ui.onNodeWithTag("room-D1").performTouchInput { longClick() }
+        ui.onNodeWithText("No favorites yet").assertIsDisplayed()
+        ui.runOnIdle { assertTrue(screen.favorites.isEmpty()) }
+    }
+
+    @Test fun profileShowsAvatarStatusAndAvailabilityWithRoomInitialsOnImageFailure() {
+        val requested = mutableSetOf<Pair<String, Int>>()
+        val images = Pictures { url, size ->
+            requested.add(url to size)
+            if (url == "me") Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888) else null
+        }
+        screen = workspace.copy(
+            status = ProfileStatus("Heads down", ":headphones:"),
+            inbox = workspace.inbox!!.copy(
+                avatarUrl = "me", rooms = listOf(dm.copy(title = "Sam Harper", avatarUrl = "sam")),
+            ),
+        )
+        ui.setContent { CompositionLocalProvider(LocalPictures provides images) { FossSlackScreen(screen, actions) } }
+        ui.onNodeWithTag("room-D1").assertTextContains("SH")
+        ui.runOnIdle { assertEquals(setOf("me" to 128, "sam" to 128), requested) }
+        ui.onNodeWithTag("profile").assertTextContains("Heads down")
+            .assertContentDescriptionContains("Active").assertContentDescriptionContains(":headphones:")
+            .performClick()
+        ui.onNodeWithTag("profile-presence").performScrollTo().assertIsOff().performClick()
+        ui.onNodeWithTag("profile-presence").assertIsOn()
+        ui.onNodeWithTag("dismiss-profile").performScrollTo().performClick()
+        ui.onNodeWithTag("profile").assertContentDescriptionContains("Away")
     }
 
     @Test fun newMessageSearchesContactsAndIncludesSelfWithoutAnExistingConversation() {
@@ -113,7 +208,8 @@ class ScreenTest {
         ui.onNodeWithTag("contact-U3").performClick()
         ui.onNodeWithTag("draft").assertIsDisplayed()
         ui.onNodeWithTag("back").performClick()
-        ui.onNodeWithTag("new-dm").performClick()
+        ui.onNodeWithTag("more").performClick()
+        ui.onNodeWithTag("new-dm-menu").performClick()
         ui.onNodeWithTag("contact-U2").performClick()
         ui.runOnIdle { assertEquals(listOf(person, Contact("U2", "Avery")), recipients) }
     }
@@ -205,6 +301,7 @@ class ScreenTest {
 
     @Test fun changeAvailabilityAndAlertsAndConfirmSignOut() {
         show()
+        ui.onNodeWithTag("more").performClick()
         ui.onNodeWithTag("account").performClick()
         ui.onNodeWithTag("presence").performScrollTo().assertIsOff().performClick()
         ui.onNodeWithTag("presence").assertIsOn()
@@ -221,9 +318,22 @@ class ScreenTest {
         ui.onNodeWithTag("login").assertIsDisplayed()
     }
 
+    @Test fun realTimeSettingsShowConnectionStateOnlyWhenEnabled() {
+        show()
+        ui.onNodeWithTag("more").performClick()
+        ui.onNodeWithTag("account").performClick()
+        ui.onNodeWithTag("connection-state").assertDoesNotExist()
+        ui.onNodeWithTag("real-time").performScrollTo().assertIsOff().performClick()
+        ui.onNodeWithTag("connection-state").performScrollTo().assertTextContains("Connecting to Slack…")
+        ui.runOnIdle { screen = screen.copy(connected = true) }
+        ui.onNodeWithTag("connection-state").assertTextContains("Connected to Slack")
+        ui.onNodeWithTag("real-time").performScrollTo().assertIsOn().performClick()
+        ui.onNodeWithTag("connection-state").assertDoesNotExist()
+    }
+
     @Test fun statusPresetSupportsCustomDurationAndClearing() {
         show()
-        ui.onNodeWithTag("edit-status").performClick()
+        openStatus()
         ui.onNodeWithTag("save-status").assertIsNotEnabled()
         ui.onNodeWithTag("preset-headphones").performScrollTo().performClick()
         ui.onNodeWithTag("duration-unit").performScrollTo().performClick()
@@ -231,7 +341,7 @@ class ScreenTest {
         ui.onNodeWithTag("duration").performScrollTo().performTextReplacement("45")
         val before = Instant.now().epochSecond
         ui.onNodeWithTag("save-status").performClick()
-        ui.onNodeWithTag("edit-status").assertTextContains("Focusing").performClick()
+        openStatus("Focusing")
         ui.runOnIdle {
             val status = requireNotNull(screen.status)
             assertEquals(":headphones:", status.emoji)
@@ -248,13 +358,13 @@ class ScreenTest {
     @Test fun scheduleAndCancelLeaveTheCurrentStatusAlone() {
         val current = ProfileStatus("Available", ":coffee:")
         show(workspace.copy(status = current))
-        ui.onNodeWithTag("edit-status").performClick()
+        openStatus()
         ui.onNodeWithTag("preset-calendar").performScrollTo().performClick()
         ui.onNodeWithTag("start-later").performScrollTo().performClick()
         ui.onNodeWithTag("start-date").performScrollTo().assertIsDisplayed()
         ui.onNodeWithTag("start-time").assertIsDisplayed()
         ui.onNodeWithTag("save-status").performClick()
-        ui.onNodeWithTag("edit-status").assertTextContains("Available").performClick()
+        openStatus("Available")
         ui.runOnIdle {
             val scheduled = requireNotNull(screen.scheduled)
             assertTrue(scheduled.startsAt > Instant.now().epochSecond)
@@ -271,7 +381,7 @@ class ScreenTest {
     @Test fun editorRejectsExpirationBeforeStartAndZeroDuration() {
         val current = ProfileStatus("Here", expiresAt = Instant.now().epochSecond + 900)
         show(workspace.copy(status = current))
-        ui.onNodeWithTag("edit-status").performClick()
+        openStatus()
         ui.onNodeWithTag("start-later").performScrollTo().performClick()
         ui.onNodeWithTag("save-status").assertIsNotEnabled()
         ui.onNodeWithTag("clear-after").performScrollTo().performClick()
@@ -294,7 +404,7 @@ class ScreenTest {
                 LocalEmojiData provides mapOf("ship_it" to EmojiValue.Glyph("🚢")),
             ) { FossSlackScreen(screen, actions) }
         }
-        ui.onNodeWithTag("edit-status").performClick()
+        openStatus()
         ui.onNodeWithTag("status-emoji").performClick()
         ui.onNodeWithTag("emoji-search").performTextReplacement(":ship_it:")
         ui.onNodeWithTag("use-emoji").performClick()
@@ -304,7 +414,7 @@ class ScreenTest {
         ui.onNodeWithTag("status-text").performTextReplacement(text)
         ui.onNodeWithTag("save-status").assertIsEnabled().performClick()
         ui.runOnIdle { assertEquals(ProfileStatus(text, ":ship_it:"), screen.status) }
-        ui.onNodeWithTag("edit-status").performClick()
+        openStatus()
         ui.onNodeWithTag("status-emoji").performClick()
         ui.onNodeWithTag("emoji-coffee").performClick()
         ui.onNodeWithTag("save-status").performClick()
@@ -314,7 +424,7 @@ class ScreenTest {
     @Test fun lateProfileAndSaveFailureKeepStatusDraft() {
         delayStatusSave = true
         show()
-        ui.onNodeWithTag("edit-status").performClick()
+        openStatus()
         ui.onNodeWithTag("status-text").performTextReplacement("Writing")
         ui.runOnIdle { screen = screen.copy(status = ProfileStatus("Original")) }
         ui.onNodeWithTag("status-text").assertTextContains("Writing")

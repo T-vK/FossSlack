@@ -33,13 +33,16 @@ class FossSlackApp : Application() {
             clearAlert = { notifications.cancel(it, ALERT_ID) },
             createAlerts = { store.alertTracker() },
             schedule = schedule,
+            rememberRealTime = { store.realTime = it },
+            isFavorite = { account, id -> store.favorite(account, id) },
+            rememberFavorite = { account, id, enabled -> store.setFavorite(account, id, enabled) },
         )
     }
 
     override fun onCreate() {
         super.onCreate()
         runCatching { store.load() }.fold(
-            onSuccess = { controller.restore(it?.let(::client), store.alerts) },
+            onSuccess = { controller.restore(it?.let(::client), store.alerts, store.realTime) },
             onFailure = {
                 controller.logout()
                 controller.error("Couldn’t open the saved workspace. Sign in again.")
@@ -69,13 +72,15 @@ class MainActivity : ComponentActivity(), Actions {
     private val app get() = application as FossSlackApp
     private val controller get() = app.controller
     private var signingIn by mutableStateOf(false)
+    private var requestLive = false
     private val requestPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
-        if (allowed) startAlerts() else controller.error("Allow notifications in Android settings to receive alerts.")
+        if (allowed) startAlerts(requestLive) else controller.error("Allow notifications in Android settings to receive alerts.")
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        requestLive = savedInstanceState?.getBoolean("requestLive") == true
         signingIn = savedInstanceState?.getBoolean("signIn") == true
         if (savedInstanceState == null) handleNotification(intent)
         setContent {
@@ -100,6 +105,7 @@ class MainActivity : ComponentActivity(), Actions {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("signIn", signingIn)
+        outState.putBoolean("requestLive", requestLive)
         super.onSaveInstanceState(outState)
     }
 
@@ -113,7 +119,10 @@ class MainActivity : ComponentActivity(), Actions {
         // Public launcher intents must never select or mark a conversation read.
         if (intent.component?.className != MainActivity::class.java.name) return
         intent.getStringExtra("room")?.takeIf { it.matches(Regex("[CDG][A-Z0-9]{1,32}")) }
-            ?.let(controller::fromNotification)
+            ?.let { room ->
+                val parent = intent.getStringExtra("thread")?.takeIf { it.matches(Regex("[0-9]{1,14}([.][0-9]{1,9})?")) }
+                controller.fromNotification(room, parent)
+            }
     }
 
     override fun onUserInteraction() {
@@ -132,7 +141,7 @@ class MainActivity : ComponentActivity(), Actions {
         super.onStop()
     }
 
-    private fun startAlerts() {
+    private fun startAlerts(live: Boolean = controller.state.value.realTime) {
         if (getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() != true) {
             controller.disableAlerts()
             controller.error("Notifications are disabled for FossSlack in Android settings.")
@@ -140,6 +149,7 @@ class MainActivity : ComponentActivity(), Actions {
         }
         try {
             controller.enableAlerts()
+            controller.realTime(live)
             startForegroundService(Intent(this, AlertService::class.java))
         } catch (_: IllegalStateException) {
             controller.disableAlerts()
@@ -147,11 +157,21 @@ class MainActivity : ComponentActivity(), Actions {
         }
     }
 
+    override fun realTime(enabled: Boolean) {
+        if (enabled) requestAlerts(live = true) else controller.realTime(false)
+    }
+
+    override fun toggleFavorite(room: Room) = controller.toggleFavorite(room)
+
     override fun alerts(enabled: Boolean) {
-        if (!enabled) controller.disableAlerts()
-        else if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+        if (enabled) requestAlerts(live = false) else controller.disableAlerts()
+    }
+
+    private fun requestAlerts(live: Boolean) {
+        requestLive = live
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else startAlerts()
+        } else startAlerts(live)
     }
 
     override fun loadStatus() = controller.loadStatus()

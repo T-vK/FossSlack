@@ -7,11 +7,19 @@ A small, unofficial Android client for one Slack workspace. Read your channels, 
 [![Android CI](https://github.com/T-vK/FossSlack/actions/workflows/ci.yml/badge.svg)](https://github.com/T-vK/FossSlack/actions/workflows/ci.yml)
 
 <p>
-<img src="metadata/en-US/images/phoneScreenshots/1.png" width="23%" alt="Inbox with direct messages and channels">
-<img src="metadata/en-US/images/phoneScreenshots/2.png" width="23%" alt="A channel with a highlighted mention">
-<img src="metadata/en-US/images/phoneScreenshots/3.png" width="23%" alt="Start a conversation">
-<img src="metadata/en-US/images/phoneScreenshots/4.png" width="23%" alt="Availability and alert settings">
+<img src="metadata/en-US/images/phoneScreenshots/1.png" width="23%" alt="Home with recent conversations, unread counts and the search bar">
+<img src="metadata/en-US/images/phoneScreenshots/2.png" width="23%" alt="Favorites filtered to starred conversations">
+<img src="metadata/en-US/images/phoneScreenshots/3.png" width="23%" alt="Profile menu with status and availability controls">
+<img src="metadata/en-US/images/phoneScreenshots/4.png" width="23%" alt="Real-time alerts and battery settings">
 </p>
+
+<details>
+<summary>Thread replies and scheduled statuses in dark mode</summary>
+<p>
+<img src="metadata/en-US/images/phoneScreenshots/5.png" width="32%" alt="Message thread with an image, emoji and replies">
+<img src="metadata/en-US/images/phoneScreenshots/6.png" width="32%" alt="Status editor with presets and scheduling">
+</p>
+</details>
 
 ## Install a preview
 
@@ -30,17 +38,26 @@ This preview uses Slack’s **web sign-in** inside the app. It has no privileged
 
 ## Messages and alerts
 
-- Search by conversation name, filter unread conversations or tap **New message** to find someone in the workspace.
+- **Home** shows chats and channels together, newest first. Search filters by name. Pull down to check for messages immediately. Slack sometimes omits the latest message or exact unread count. Previews load progressively, and a badge such as **3+** means at least three unread messages.
+- Tap **Unread** for chats with new messages. Touch and hold a chat to add or remove a local **Favorite**. Tap the pencil to start a direct message.
 - Open a conversation to see recent messages and mark the latest loaded message as read. Tap the reply arrow or reply count to open a thread. Replies stay in the thread. Returning to the conversation restores your draft.
 - Messages support common Slack formatting, links, mentions, emoji and Slack-hosted images. Tap a thumbnail to enlarge it and pinch to zoom. Animated files show a still frame. External image hosts are not loaded automatically. The composer sends text. Huddles and uploads are not supported.
-- Tap your status below the workspace name to choose text and an emoji, use a preset, or clear a status. **Later** schedules one upcoming status on this device. Android may delay the start when asleep or offline. Slack handles automatic expiration once the status has been published. A delayed status whose end time has passed is skipped.
-- Tap the workspace name or settings icon. **Set yourself away** sets manual away. Turn it off to restore [automatic presence](https://docs.slack.dev/apis/web-api/user-presence-and-status/). While the app is visible it connects to Slack and signals focus and real interaction. The active indicator reflects what Slack reports. Background alerts do not keep you active.
-- Enable **Background alerts** and allow notifications. An ongoing notification has a **Stop** action. Tap a message alert to open its conversation. Alerts cover new unread DMs and mentions in top-level messages. FossSlack uses its own rules and does not mirror Slack’s mute, DND or keyword settings.
-- A foreground connection listens for message events and refreshes the affected conversation immediately. As a fallback the inbox is checked about every 15 seconds and the open conversation about every 5 seconds. Background alerts use the inbox checks. This costs battery and data. Android power saving, rate limits and connection loss can delay checks. Reopen FossSlack after a restart or force stop. Do not rely on preview builds for urgent alerts.
+- Tap your picture or status at the top, then the status row to choose text and an emoji, use a preset, or clear a status. **Later** schedules one upcoming status on this device. Android may delay the start when asleep or offline. Slack handles automatic expiration once the status has been published. A delayed status whose end time has passed is skipped.
+- Use **Set yourself away** in the profile menu to set manual away. Turn it off to restore [automatic presence](https://docs.slack.dev/apis/web-api/user-presence-and-status/). Slack determines availability. FossSlack signals focus and user input only while visible.
+
+## Notifications
+
+Open **⋮ → Account and alerts** and allow notifications. Choose how to receive direct messages and mentions. The ongoing notification has a **Stop** action. Tap a message notification to open its conversation or thread. FossSlack uses its own rules and does not mirror workspace mute, DND or keyword settings.
+
+- **Background alerts** checks for unread DMs and mentions about every 15 seconds. The open app also uses live events and refreshes the current conversation about every 5 seconds.
+- **Real-time alerts** includes background checks and keeps the Slack connection open with the screen off. Incoming messages can trigger alerts immediately. The app attempts to reconnect after network changes and warns once after detecting a continuous 30-second disconnect. The warning clears on recovery. Checks catch up on top-level messages and may miss thread-only replies while offline.
+- **Allow unrestricted battery use** opens an Android prompt. Only you can approve the exemption. Real-time mode keeps the CPU awake for socket heartbeats, which can substantially increase battery use. A live connection may affect Slack’s automatic presence even without activity signals.
+
+Real-time mode attempts to restart after reboot or an app update. After force-stopping FossSlack, reopen it to restart alerts. Android restrictions, a stopped service, Slack rate limits and connection loss can delay or prevent delivery, including the disconnect warning. The warning checks the Slack connection, not end-to-end notification delivery.
 
 ## Privacy
 
-The sign-in page belongs to Slack. FossSlack never asks for your password in a native form. It uses the authenticated session for your selected workspace, stores it encrypted with an Android Keystore key, and clears the sign-in WebView’s cookies and web storage. API requests go directly to Slack. The app keeps messages, drafts and decoded images in memory. An upcoming status is stored encrypted until it is sent, cancelled or expires. Screenshots are allowed, including on the sign-in page. It saves the alert preference and timestamps keyed by hashed conversation IDs so a restarted listener can avoid duplicate alerts. Android may retain notification previews and history according to your system settings.
+The sign-in page belongs to Slack. FossSlack never asks for your password in a native form. It uses the authenticated session for your selected workspace, stores it encrypted with an Android Keystore key, and clears the sign-in WebView’s cookies and web storage. API requests go directly to Slack. The app keeps messages, drafts and decoded images in memory. An upcoming status is stored encrypted until it is sent, cancelled or expires. Screenshots are allowed, including on the sign-in page. It saves local favorites, alert preferences and timestamps keyed by hashed conversation IDs so a restarted listener can avoid duplicate alerts. Android may retain notification previews and history according to your system settings.
 
 **Sign out** removes this device’s saved session and notification state. To revoke a session at Slack, use Slack’s account settings. Never include a password, cookie, session token, or private messages in a bug report.
 

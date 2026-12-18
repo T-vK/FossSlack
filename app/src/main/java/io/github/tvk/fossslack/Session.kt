@@ -27,13 +27,31 @@ internal class SessionStore(context: Context) {
     private val alias = "FossSlack.workspace"
     private val store get() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
+    var realTime: Boolean
+        get() = prefs.getBoolean("realTime", false)
+        set(value) { prefs.edit().putBoolean("realTime", value).apply() }
+
+    // Hash favorites by workspace and member so another login cannot inherit them.
+    private fun favoriteKey(account: Account, room: String): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        val key = "${account.teamId}/${account.userId}/$room"
+        return "favorite." + Base64.encodeToString(digest.digest(key.toByteArray()), Base64.NO_WRAP)
+    }
+
+    fun favorite(account: Account, room: String) = prefs.getBoolean(favoriteKey(account, room), false)
+
+    fun setFavorite(account: Account, room: String, enabled: Boolean) {
+        val key = favoriteKey(account, room)
+        if (enabled) prefs.edit().putBoolean(key, true).apply() else prefs.edit().remove(key).apply()
+    }
+
     var alerts: Boolean
         get() = prefs.getBoolean("alerts", false)
         set(value) {
             if (value == alerts) return
             val update = prefs.edit().putBoolean("alerts", value)
             prefs.all.keys.filter { it.startsWith("seen.") }.forEach { update.remove(it) }
-            if (value) update.putLong("since", System.currentTimeMillis()) else update.remove("since")
+            if (value) update.putLong("since", System.currentTimeMillis()) else update.remove("since").remove("realTime")
             update.apply()
         }
 

@@ -1,6 +1,8 @@
 package io.github.tvk.fossslack
 
+import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
@@ -19,8 +21,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -178,16 +183,30 @@ internal fun Bar(title: String, back: () -> Unit, refresh: (() -> Unit)? = null,
 }
 
 @Composable
-internal fun Avatar(name: String, modifier: Modifier = Modifier) {
+internal fun Avatar(name: String, modifier: Modifier = Modifier, url: String? = null) {
     val palette = MaterialTheme.colorScheme
+    val pictures = LocalPictures.current
+    var bitmap by remember(pictures, url) { mutableStateOf<Bitmap?>(null) }
+    if (pictures != null && !url.isNullOrBlank()) {
+        LaunchedEffect(pictures, url) { bitmap = pictures.load(url, 128) }
+    }
     val (bg, fg) = when (Math.floorMod(name.hashCode(), 3)) {
         0 -> palette.primaryContainer to palette.onPrimaryContainer
         1 -> palette.secondaryContainer to palette.onSecondaryContainer
         else -> palette.tertiaryContainer to palette.onTertiaryContainer
     }
-    val initial = name.trim().ifEmpty { "?" }.let { it.substring(0, it.offsetByCodePoints(0, 1)) }
-    Box(modifier.background(bg, CircleShape), contentAlignment = Alignment.Center) {
-        Text(initial.uppercase(), style = MaterialTheme.typography.titleMedium, color = fg)
+    Box(modifier.clip(CircleShape).background(bg), contentAlignment = Alignment.Center) {
+        val photo = bitmap
+        if (photo != null) {
+            Image(photo.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        } else {
+            val initials = remember(name) {
+                val parts = name.trim().ifEmpty { "?" }.split(Regex("\\s+"))
+                listOfNotNull(parts.first(), parts.last().takeIf { parts.size > 1 })
+                    .joinToString("") { it.substring(0, it.offsetByCodePoints(0, 1)) }.uppercase()
+            }
+            Text(initials, style = MaterialTheme.typography.titleMedium, color = fg, maxLines = 1)
+        }
     }
 }
 

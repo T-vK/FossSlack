@@ -14,6 +14,9 @@ data class Room(
     val lastRead: String = "0",
     val latest: String = "0",
     val mentionsKnown: Boolean = true,
+    val preview: String = "",
+    val avatarUrl: String? = null,
+    val unreadExact: Boolean = true,
 )
 data class Message(
     val id: String,
@@ -31,6 +34,10 @@ internal data class PresenceStatus(val mode: Presence, val active: Boolean)
 
 /** Suspends for the connection's lifetime. Each hello may be delivered on any thread. */
 internal interface PresenceConnection {
+    val connected: kotlinx.coroutines.flow.StateFlow<Boolean>? get() = null
+    fun foreground(visible: Boolean) {}
+    fun networkChanged() {}
+    val events: Flow<kotlinx.serialization.json.JsonObject> get() = emptyFlow()
     val changes: Flow<String> get() = emptyFlow()
     suspend fun connect(onConnected: () -> Unit)
     fun userInteraction() {}
@@ -41,6 +48,7 @@ data class Inbox(
     val presence: Presence,
     val active: Boolean,
     val contacts: List<Contact> = emptyList(),
+    val avatarUrl: String? = null,
 )
 
 fun interface Rpc {
@@ -52,6 +60,8 @@ internal interface Slack {
     val connection: PresenceConnection? get() = null
     suspend fun account(): Account
     suspend fun inbox(): Inbox
+    suspend fun preview(roomId: String): Room? = null
+    fun liveMessage(row: kotlinx.serialization.json.JsonObject, me: String): Message? = null
     suspend fun openDirect(userId: String): Room
     suspend fun history(roomId: String, after: String? = null): List<Message> // oldest first, id is Slack ts
     /** Parent when returned by Slack, followed by replies in chronological order. */
@@ -80,6 +90,10 @@ data class Screen(
     val status: ProfileStatus? = null,
     val scheduled: ScheduledStatus? = null,
     val savingStatus: Boolean = false,
+    val refreshing: Boolean = false,
+    val favorites: Set<String> = emptySet(),
+    val realTime: Boolean = false,
+    val connected: Boolean = false,
 )
 
 interface Actions {
@@ -96,6 +110,8 @@ interface Actions {
     fun send()
     fun setPresence(value: Presence)
     fun alerts(enabled: Boolean)
+    fun realTime(enabled: Boolean) {}
+    fun toggleFavorite(room: Room) {}
     fun dismissError()
     fun startDirect(contact: Contact)
 }

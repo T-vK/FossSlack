@@ -1,5 +1,6 @@
 package io.github.tvk.fossslack
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
@@ -63,6 +64,197 @@ class SlackClientTest {
         val calls = List(4) { async { client.account() } }.awaitAll()
         assertEquals(listOf(Account("Field", "T1", "me", "W2")), calls.distinct())
         rpc.done()
+    }
+
+    @Test fun directoryResolvesAvatarsAndLatestSummariesWithoutAdditionalLookups() = runBlocking {
+        val rpc = Script().apply {
+            expect("auth.test", auth)
+            expect("users.list", """{"members":[
+                {"id":"W2","name":"me","profile":{"image_192":"https://avatars.slack-edge.com/me.png",
+                    "image_72":"https://avatars.slack-edge.com/small.png"}},
+                {"id":"U3","name":"Ada","profile":{"image_192":"https://example.org/bad.png",
+                    "image_72":"https://avatars.slack-edge.com/ada.png"}},
+                {"id":"U4","name":"Lin","profile":{"image_72":"http://avatars.slack-edge.com/lin.png"}}
+            ]}""")
+            expect("users.conversations", """{"channels":[
+                {"id":"C1","name":"team","latest":{"ts":"9.2","user":"U3","text":"Hi <@W2>\nsee <#C2>"}},
+                {"id":"C2","name":"project","latest":{"ts":"9.7","text":"old"}},
+                {"id":"D3","user":"U3","latest":{"ts":"10","user":"U3","text":"Hello!"}},
+                {"id":"D4","user":"U4"},{"id":"D5","user":"W2"},
+                {"id":"G6","is_mpim":true,"members":["U3","W2","U4"]}
+            ]}""")
+            expect("client.counts", """{"channels":[
+                {"id":"C1","latest":"9.2"},
+                {"id":"C2","latest_message":{"ts":"10.2","user":"W2","text":"Ready &amp; waiting"}}
+            ],"mpims":[{"id":"G6","latest":{"ts":"10.8","user":"U4","files":[{"name":"log.txt"}]}}]}""")
+            expect("users.getPresence")
+            expect("conversations.open", """{"channel":{"id":"D3"}}""")
+        }
+        val client = SlackClient(rpc) { 0L }
+        val inbox = client.inbox()
+        val rooms = inbox.rooms.associateBy { it.id }
+        assertEquals("https://avatars.slack-edge.com/me.png", inbox.avatarUrl)
+        assertEquals(inbox.avatarUrl, rooms.getValue("D5").avatarUrl)
+        assertEquals("https://avatars.slack-edge.com/ada.png", rooms.getValue("D3").avatarUrl)
+        assertEquals(rooms.getValue("D3").avatarUrl, client.openDirect("U3").avatarUrl)
+        assertNull(rooms.getValue("D4").avatarUrl)
+        assertNull(rooms.getValue("G6").avatarUrl)
+        assertEquals("Ada: Hi @me see #project", rooms.getValue("C1").preview)
+        assertEquals("You: Ready & waiting", rooms.getValue("C2").preview)
+        assertEquals("10.2", rooms.getValue("C2").latest)
+        assertEquals("Hello!", rooms.getValue("D3").preview)
+        assertEquals("Lin: log.txt", rooms.getValue("G6").preview)
+        rpc.done()
+    }
+
+    @Test fun previewReadsOnlyTheRequestedRoomWithoutMovingItsReadMarker() = runBlocking {
+        val rpc = Script().apply {
+            expect("auth.test", auth)
+            expect("users.list", users)
+            expect("users.conversations", """{"channels":[{"id":"D3","user":"U3"},{"id":"C1"}]}""")
+            expect("client.counts", """{"ims":[{"id":"D3","last_read":"3","has_unreads":true,
+                "unread_count_display":7,"unread_count":8}]}""")
+            expect("users.getPresence")
+            expect("conversations.history", """{"messages":[{"ts":"10.5","user":"U3","text":"fallback",
+                "blocks":[{"type":"rich_text","elements":[{"type":"rich_text_section","elements":[
+                    {"type":"text","text":"Hello "},{"type":"user","user_id":"W2"}]}]}]}]}""") {
+                assertEquals(mapOf("channel" to "D3", "limit" to "1"), it)
+            }
+            expect("conversations.history", """{"messages":[{"ts":"10","text":"private","hidden":true}]}""") {
+                assertEquals(mapOf("channel" to "C1", "limit" to "1"), it)
+            }
+            expect("client.counts", """{"ims":[{"id":"D3","last_read":"3","unread_count_display":7}]}""")
+        }
+        val client = SlackClient(rpc) { 0L }
+        val initial = client.inbox().rooms.first()
+        assertTrue(initial.unreadExact)
+        assertEquals(7, initial.unread)
+        assertNull(client.preview("DX"))
+        val room = checkNotNull(client.preview("D3"))
+        assertEquals(initial.copy(preview = "Hello @me", latest = "10.5"), room)
+        assertNull(client.preview("C1"))
+        // The text survives a sparse poll, without a stale notification watermark.
+        assertEquals(initial.copy(preview = "Hello @me"), client.inbox().rooms.first())
+        rpc.done()
+    }
+
+    @Test fun booleanUnreadCountsBecomeExactOnlyForTheCurrentReadInterval() = runBlocking {
+        val counts = """{"channels":[{"id":"C1","has_unreads":true,"last_read":"9.9","latest":"10.4"}]}"""
+        val rpc = Script().apply {
+            expect("auth.test", auth)
+            expect("users.list", users)
+            expect("users.conversations", """{"channels":[{"id":"C1","name":"team"}]}""")
+            expect("client.counts", counts)
+            expect("users.getPresence")
+            expect("conversations.history", """{"messages":[
+                {"ts":"10.3","user":"W2","text":"my reply"},
+                {"ts":"10.4","user":"U3","text":"newest"},
+                {"ts":"10.2","user":"U3","text":"another"},
+                {"ts":"10.2","user":"U3","text":"duplicate"},
+                {"ts":"10.15","user":"U3","text":"deleted","subtype":"message_deleted"},
+                {"ts":"10.1","user":"U4","text":"older"},
+                {"ts":"9.9","user":"U3","text":"read"}
+            ],"has_more":false}""") {
+                assertEquals(mapOf("channel" to "C1", "oldest" to "9.9", "limit" to "100"), it)
+            }
+            expect("client.counts", counts)
+            expect("client.counts", counts.replace("9.9", "10.1"))
+            expect("client.counts", counts.replace("10.4", "10.5"))
+            expect("client.counts", counts.replace("true", "false"))
+        }
+        val client = SlackClient(rpc) { 0L }
+        val initial = client.inbox().rooms.single()
+        assertFalse(initial.unreadExact)
+        val room = checkNotNull(client.preview("C1"))
+        assertEquals(initial.copy(preview = "Ada: newest", unread = 3, unreadExact = true), room)
+        assertEquals(room, client.inbox().rooms.single())
+        val readChanged = client.inbox().rooms.single()
+        assertEquals(initial.copy(lastRead = "10.1", preview = "Ada: newest"), readChanged)
+        assertEquals(initial.copy(latest = "10.5"), client.inbox().rooms.single())
+        assertEquals(0, client.inbox().rooms.single().unread)
+        rpc.done()
+    }
+
+    @Test fun moreUnreadPagesAndMissingTimestampsRemainLowerBounds() = runBlocking {
+        val counts = """{"ims":[{"id":"D3","last_read":"1","has_unreads":true,"mention_count":2}]}"""
+        val rpc = Script().apply {
+            expect("auth.test", auth)
+            expect("users.list", users)
+            expect("users.conversations", """{"channels":[{"id":"D3","user":"U3"}]}""")
+            expect("client.counts", counts)
+            expect("users.getPresence")
+            expect("conversations.history", """{"messages":[
+                {"ts":"4","user":"U3","text":"last"},{"ts":"3","user":"U3","text":"second"},
+                {"ts":"2","user":"U3","text":"first"}
+            ],"has_more":true}""")
+            expect("client.counts", counts)
+            expect("client.counts", """{"ims":[{"id":"D3","has_unreads":false}]}""")
+        }
+        val client = SlackClient(rpc) { 0L }
+        val initial = client.inbox().rooms.single()
+        assertEquals(2, initial.unread)
+        assertFalse(initial.unreadExact)
+        val room = checkNotNull(client.preview("D3"))
+        assertEquals(initial.copy(latest = "4", preview = "last", unread = 3), room)
+        assertEquals(room.copy(latest = "0"), client.inbox().rooms.single())
+        assertEquals(0, client.inbox().rooms.single().unread)
+        rpc.done()
+    }
+
+    @Test fun latePreviewCannotReplaceANewerMessageWhenCountsHaveNoTimestamp() = runBlocking {
+        val rpc = Script().apply {
+            expect("auth.test", auth)
+            expect("users.list", users)
+            expect("users.conversations", """{"channels":[{"id":"D3","user":"U3"}]}""")
+            expect("client.counts", """{"ims":[]}""")
+            expect("users.getPresence")
+            expect("conversations.history", """{"messages":[{"ts":"10","text":"old"}]}""")
+            expect("conversations.history", """{"messages":[{"ts":"11","attachments":[{"title":"New report"}]}]}""")
+            expect("client.counts", """{"ims":[]}""")
+        }
+        val started = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        val client = SlackClient(Rpc { method, args ->
+            val result = rpc.call(method, args)
+            if (method == "conversations.history" && started.complete(Unit)) finish.await()
+            result
+        }) { 0L }
+        client.inbox()
+        val delayed = async { client.preview("D3") }
+        started.await()
+        assertEquals("New report", client.preview("D3")?.preview)
+        finish.complete(Unit)
+        assertNull(delayed.await())
+        assertEquals("New report", client.inbox().rooms.single().preview)
+        rpc.done()
+    }
+
+    @Test fun liveMessagesFilterMetadataAndRetainThreadAttachmentsAndMentions() {
+        val client = SlackClient(Script())
+        fun event(raw: String) = client.liveMessage(Json.parseToJsonElement(raw).jsonObject, "W2")
+        val reply = checkNotNull(event("""{"type":"message","user":"U3","ts":"10","thread_ts":"9",
+            "text":"Hi <@W2>"}"""))
+        assertEquals("9", reply.threadTs)
+        assertTrue(reply.mentionsMe)
+        assertFalse(reply.mine)
+        assertTrue(checkNotNull(event("""{"type":"message","ts":"11","user":"W2","text":"mine"}""")).mine)
+        val bot = checkNotNull(event("""{"type":"message","subtype":"bot_message","ts":"13",
+            "bot_profile":{"name":"Build"},"attachments":[{"fallback":"Done!"}]}"""))
+        assertEquals("Build: Done!", bot.summary("C1"))
+        val file = checkNotNull(event("""{"type":"message","subtype":"file_share","ts":"15",
+            "files":[{"thumb_360":"https://files.slack.com/thumb.png","title":"Photo"}]}"""))
+        assertEquals("Photo", file.summary("D3"))
+        val broadcast = checkNotNull(event("""{"type":"message","subtype":"thread_broadcast",
+            "ts":"14","thread_ts":"9","user":"U4","text":"attention"}"""))
+        assertEquals("9", broadcast.threadTs)
+        for (subtype in listOf("message_changed", "message_deleted", "message_replied", "channel_join", "tombstone")) {
+            assertNull(event("""{"type":"message","subtype":"$subtype","ts":"11","text":"ignore"}"""))
+        }
+        assertNull(event("""{"type":"typing","ts":"11","text":"ignore"}"""))
+        assertNull(event("""{"ts":"11","text":"ignore"}"""))
+        assertNull(event("""{"type":"message","ts":"11","text":"hidden","hidden":true}"""))
+        assertNull(event("""{"type":"message","ts":"11"}"""))
+        assertNull(event("""{"type":"message","ts":"bad","text":"bad timestamp"}"""))
     }
 
     @Test fun loadsPagedWorkspaceThenReadsRepliesMarksAndChangesPresence() = runBlocking {

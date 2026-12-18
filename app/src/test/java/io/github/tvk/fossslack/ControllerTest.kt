@@ -5,6 +5,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.serialization.json.*
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -18,6 +21,12 @@ private fun row(ts: String, mine: Boolean = false, mention: Boolean = false) =
 
 private class FakePresence : PresenceConnection {
     override val changes = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 8)
+    override val connected = MutableStateFlow(false)
+    override val events = MutableSharedFlow<JsonObject>(extraBufferCapacity = 8)
+    var visible = true
+    var networks = 0
+    override fun foreground(visible: Boolean) { this.visible = visible }
+    override fun networkChanged() { networks++ }
     val hellos = mutableListOf<() -> Unit>()
     var stops = 0
     var interactions = 0
@@ -46,6 +55,20 @@ private class FakeSlack(val userId: String = "U1") : Slack {
     var presenceGate: CompletableDeferred<Unit>? = null
     var accountGate: CompletableDeferred<Unit>? = null
     var sendGate: CompletableDeferred<Unit>? = null
+    val summaries = mutableMapOf<String, Room>()
+    val previewCalls = mutableListOf<String>()
+    var previewGate: CompletableDeferred<Unit>? = null
+    var inboxGate: CompletableDeferred<Unit>? = null
+
+    override suspend fun preview(roomId: String): Room? {
+        previewCalls.add(roomId)
+        previewGate?.await()
+        return summaries[roomId]
+    }
+
+    override fun liveMessage(row: JsonObject, me: String) = row(row.getValue("ts").jsonPrimitive.content,
+        mine = row["user"]?.jsonPrimitive?.content == me,
+        mention = row["text"]?.jsonPrimitive?.content == "@me")
     var historyGate: CompletableDeferred<Unit>? = null
     var inboxFailure: SlackError? = null
     var sendFailure: SlackError? = null
@@ -67,6 +90,7 @@ private class FakeSlack(val userId: String = "U1") : Slack {
 
     override suspend fun inbox(): Inbox {
         checks++
+        inboxGate?.await()
         inboxFailure?.let { throw it }
         return Inbox(rooms, mode, serverActive && mode == Presence.AUTO, listOf(Contact("U2", dm.title)))
     }
@@ -126,6 +150,8 @@ class ControllerTest {
         val notifications = mutableListOf<Pair<String, Message>>()
         val alertPrefs = mutableListOf<Boolean>()
         val dismissed = mutableListOf<String>()
+        val saved = mutableSetOf<Pair<String, String>>()
+        var liveSetting = false
         var clears = 0
         val app = Controller(
             scope = scope.backgroundScope,
@@ -133,6 +159,9 @@ class ControllerTest {
             clear = { clears++ },
             rememberAlerts = alertPrefs::add,
             clearAlert = dismissed::add,
+            rememberRealTime = { liveSetting = it },
+            isFavorite = { a, id -> a.userId to id in saved },
+            rememberFavorite = { a, id, add -> if (add) saved.add(a.userId to id) else saved.remove(a.userId to id) },
             clock = { 100_000L + scope.testScheduler.currentTime },
         )
         val screen get() = app.state.value
@@ -174,6 +203,111 @@ class ControllerTest {
         runCurrent()
         assertEquals(before, f.slack.requests.size)
         assertEquals(0, socket.changes.subscriptionCount.value)
+    }
+
+    @Test fun previewsLoadWithoutMarkingAndManualRefreshStartsImmediately() = runTest {
+        val f = Fixture(this)
+        f.slack.summaries[dm.id] = dm.copy(latest = "12.5", preview = "First")
+        f.start()
+        runCurrent()
+        assertTrue(f.slack.marks.isEmpty())
+        assertEquals("First", f.screen.inbox!!.rooms.first().preview)
+        f.slack.inboxGate = CompletableDeferred()
+        f.app.refresh()
+        runCurrent()
+        assertTrue(f.screen.refreshing)
+        assertEquals(2, f.slack.checks)
+        f.slack.summaries[dm.id] = dm.copy(latest = "13.5", preview = "Second")
+        f.slack.inboxGate!!.complete(Unit)
+        runCurrent()
+        assertFalse(f.screen.refreshing)
+        assertEquals("Second", f.screen.inbox!!.rooms.first().preview)
+        tick(15_000)
+        assertEquals("13.5", f.screen.inbox!!.rooms.first().latest)
+        assertTrue(f.slack.marks.isEmpty())
+    }
+
+    @Test fun delayedPreviewCannotOverwriteNewLiveMessageOrReadCount() = runTest {
+        val f = Fixture(this)
+        val socket = FakePresence()
+        f.slack.connection = socket
+        f.slack.previewGate = CompletableDeferred()
+        f.slack.summaries[dm.id] = dm.copy(latest = "100.0", preview = "Stale", unread = 99)
+        f.start()
+        runCurrent()
+        socket.events.emit(buildJsonObject { put("channel", dm.id); put("ts", "101.0") })
+        runCurrent()
+        f.slack.previewGate!!.complete(Unit)
+        runCurrent()
+        val room = f.screen.inbox!!.rooms.first()
+        assertEquals("Message 101.0", room.preview)
+        assertEquals(1, room.unread)
+        assertEquals("101.0", room.latest)
+    }
+
+    @Test fun favoritesPersistForOneAccountAndSurviveRefresh() = runTest {
+        val f = Fixture(this)
+        f.start()
+        runCurrent()
+        f.app.toggleFavorite(dm)
+        f.app.toggleFavorite(channel.copy(id = "COTHER"))
+        assertEquals(setOf(dm.id), f.screen.favorites)
+        f.app.refresh()
+        runCurrent()
+        assertEquals(setOf(dm.id), f.screen.favorites)
+        f.app.restore(FakeSlack("U9"))
+        runCurrent()
+        assertTrue(f.screen.favorites.isEmpty())
+        f.app.restore(f.slack)
+        runCurrent()
+        assertEquals(setOf(dm.id), f.screen.favorites)
+        f.app.toggleFavorite(dm)
+        assertTrue(f.screen.favorites.isEmpty())
+        assertTrue(f.saved.isEmpty())
+    }
+
+    @Test fun liveModeKeepsOneSocketWhenHiddenAndDeduplicatesAlertsAcrossTransports() = runTest {
+        val f = Fixture(this)
+        val socket = FakePresence()
+        f.slack.connection = socket
+        f.start(alerts = true)
+        runCurrent()
+        f.app.serviceRunning(true)
+        f.app.realTime(true)
+        f.app.foreground(false)
+        runCurrent()
+        assertTrue(f.liveSetting)
+        assertFalse(socket.visible)
+        assertEquals(1, socket.hellos.size)
+        socket.hellos.single().invoke()
+        socket.connected.value = true
+        f.app.networkChanged()
+        runCurrent()
+        assertTrue(f.screen.connected)
+        assertEquals(1, socket.networks)
+        f.app.userInteraction()
+        assertEquals(0, socket.interactions)
+        assertEquals(0, f.slack.presenceReads)
+        suspend fun deliver(room: Room, ts: String, user: String, body: String) {
+            socket.events.emit(buildJsonObject { put("channel", room.id); put("ts", ts); put("user", user); put("text", body) })
+            runCurrent()
+        }
+        deliver(dm, "101.0", "U2", "hello")
+        deliver(dm, "101.0", "U2", "hello")
+        deliver(dm, "102.0", "U1", "from myself")
+        deliver(channel, "103.0", "U3", "no mention")
+        deliver(channel, "104.0", "U3", "@me")
+        assertEquals(listOf(dm.id, channel.id), f.notifications.map { it.first })
+        f.slack.rows[dm.id] = listOf(row("101.0"))
+        f.slack.rooms = listOf(dm.copy(unread = 1, latest = "101.0"))
+        tick(15_000)
+        assertEquals(2, f.notifications.size)
+        f.app.disableAlerts()
+        runCurrent()
+        assertFalse(f.liveSetting)
+        assertFalse(f.screen.connected)
+        assertFalse(f.screen.realTime)
+        assertEquals(1, socket.stops)
     }
 
     @Test fun signedOutHasNoPollingOrAlertSideEffects() = runTest {
@@ -240,6 +374,24 @@ class ControllerTest {
         assertEquals("3.0", f.screen.messages.first().id)
         assertEquals("502.0", f.screen.messages.last().id)
         assertEquals(dm.id to "502.0", f.slack.marks.last())
+    }
+
+    @Test fun notificationOpensOlderParentAndDoesNotAcknowledgeOtherMessages() = runTest {
+        val f = Fixture(this)
+        val parent = row("3.01")
+        val reply = row("4.1").copy(threadTs = parent.id)
+        f.slack.threads[parent.id] = listOf(parent, reply)
+        f.slack.rows[channel.id] = listOf(row("6.0"))
+        f.app.fromNotification(channel.id, parent.id)
+        f.start()
+        runCurrent()
+        assertEquals(parent.id, f.screen.thread?.id)
+        assertEquals(listOf(reply), f.screen.messages)
+        assertTrue(f.slack.marks.isEmpty())
+        f.app.back()
+        runCurrent()
+        assertNull(f.screen.thread)
+        assertEquals("6.0", f.screen.messages.single().id)
     }
 
     @Test fun threadRepliesHaveIndependentDraftAndNeverMarkTheirRoomRead() = runTest {

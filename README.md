@@ -26,7 +26,7 @@ A small, unofficial Android client for one Slack workspace. Read your channels, 
 ## Install FossSlack
 
 - **F-Droid** · [Add the signed repository](https://t-vk.github.io/FossSlack/fdroid/). You can also scan its QR code or paste the full URL from that page into **Settings → Repositories → +**. This is an independent repository.
-- **APK** · Tap **Download APK** at the top of the [latest release](https://github.com/T-vK/FossSlack/releases/latest). Both channels ship the same signed file with package ID `io.github.tvk.fossslack`.
+- **APK** · The first link on the [latest release](https://github.com/T-vK/FossSlack/releases/latest) downloads the APK directly. Both channels ship the same signed file with package ID `io.github.tvk.fossslack`.
 
 FossSlack requires Android 8 or later and a current Android System WebView. Slack regularly [changes which browser versions it accepts](https://slack.com/help/articles/115002037526-System-requirements-for-using-Slack). If the login page reports an unsupported browser, update the WebView provider.
 

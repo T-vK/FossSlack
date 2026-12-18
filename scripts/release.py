@@ -68,18 +68,18 @@ def download_url(apk):
     return f"{GITHUB}/releases/download/v{apk.name}/{apk.path.name}"
 
 
-def release_notes(apk, changes, previous=None, badge_ref=None):
+def release_notes(apk, changes, previous=None):
     """Keep downloads tied to this release even after a newer version is published."""
     tag = f"v{apk.name}"
     url = download_url(apk)
     require(apk.path.name == f"FossSlack-{tag}.apk", "Unexpected APK download name")
-    badge = f"https://raw.githubusercontent.com/T-vK/FossSlack/{badge_ref or tag}/docs/download-apk.svg"
+    fdroid = REPO_URL.removesuffix("repo")
     checksum = f"{GITHUB}/releases/download/{tag}/SHA256SUMS"
     size = apk.path.stat().st_size / 1_000_000
     notes = [
-        f"[![Download FossSlack {tag} APK]({badge})]({url})",
-        f"[FossSlack {tag} · {size:.1f} MB]({url}) · Android 8 or later · "
-        f"[Add to F-Droid]({REPO_URL.removesuffix('repo')}) · [SHA-256]({checksum})",
+        f"[Download {apk.path.name} manually]({url}) · {size:.1f} MB · Android 8+ · [SHA-256]({checksum})",
+        f"[Download using F-Droid]({fdroid}) or scan this QR code to add the repository.",
+        f'<img src="{fdroid}repository.png" width="196" height="196" alt="Add the FossSlack F-Droid repository">',
     ]
     bullets = [f"- {line.strip().removeprefix('•').strip()}"
                for line in changes.splitlines() if line.strip()]

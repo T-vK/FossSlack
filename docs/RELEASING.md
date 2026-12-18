@@ -29,7 +29,7 @@ gh secret set FDROID_PASSWORD --env release --repo T-vK/FossSlack
 
 ## Publish
 
-Write user-facing changes in `metadata/en-US/changelogs/<versionCode>.txt`, one item per line. The publisher uses this file for F-Droid and GitHub. Each release starts with a **Download APK** button and a plain text link. Both point directly to that version’s signed APK, even after the next release. The notes also link to F-Droid, the checksum and the full source changes.
+Write user-facing changes in `metadata/en-US/changelogs/<versionCode>.txt`, one item per line. The publisher uses this file for F-Droid and GitHub. Each release starts with a manual download link to that version’s signed APK, followed by an F-Droid link and a QR code for adding the signed repository. The notes also link to the checksum and the full source changes.
 
 Set `versionName` in [version.properties](../version.properties) to a stable `X.Y.Z` and increase the positive integer `versionCode` for every release. Once those changes are committed and tested on main, tag that commit. For the first version, these commands use a lightweight tag and create no commits.
 

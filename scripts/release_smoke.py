@@ -45,8 +45,11 @@ def run():
         if published.read_bytes() != signed.read_bytes():
             raise ValueError("Mismatch between F-Droid and release APK")
         url = f"{GITHUB}/releases/download/{tag}/{signed.name}"
-        if url not in (root / "dist/release.md").read_text().splitlines()[0]:
-            raise ValueError("Release button must download the signed APK")
+        notes = (root / "dist/release.md").read_text()
+        if not notes.startswith(f"[Download {signed.name} manually]({url})"):
+            raise ValueError("Manual download must point to the signed APK")
+        if '/fdroid/repository.png"' not in notes or not (root / "site/fdroid/repository.png").is_file():
+            raise ValueError("Missing repository QR code")
         if f'href="{url}"' not in (root / "site/fdroid/index.html").read_text():
             raise ValueError("Incorrect APK link on the F-Droid page")
         if any((root / "site").rglob("*.p12")):

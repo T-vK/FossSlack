@@ -75,11 +75,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          options=()
-          if [[ "$GITHUB_REF_NAME" == v0.* ]]; then
-            options+=(--prerelease --title "FossSlack $GITHUB_REF_NAME · Preview")
-          fi
-          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes "${options[@]}" dist/*.apk dist/SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --verify-tag --latest \
+            --title "FossSlack $GITHUB_REF_NAME" --notes-file dist/release.md \
+            dist/*.apk dist/SHA256SUMS
 
   deploy:
     needs: package

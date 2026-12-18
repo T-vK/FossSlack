@@ -2,7 +2,7 @@
 
 ## Scope
 
-The preview targets one account, a native inbox, conversations and threads, DM and mention alerts, presence and profile status. It must remain usable without Play services, a hosted relay, administrator-installed workspace integrations or a personal API token pasted into the app.
+FossSlack targets one account, a native inbox, conversations and threads, DM and mention alerts, presence and profile status. It must remain usable without Play services, a hosted relay, administrator-installed workspace integrations or a personal API token pasted into the app.
 
 ## Data flow
 

@@ -2,7 +2,7 @@
 
 The [Android workflow](../.github/workflows/ci.yml) runs on pull requests and pushes to main. It tests and builds the app on JDK 17, runs instrumentation tests on an API 34 AOSP emulator, and rehearses publishing with disposable keys. **FossSlack-debug** is a downloadable Actions artifact for testing. Its package ID ends in `.debug` and it can coexist with the release app.
 
-Only version tags publish releases. Versions before 1.0 are marked as previews on GitHub and included in the F-Droid repository. [The release workflow](../.github/workflows/release.yml) runs the same checks, then downloads the tested unsigned release APK into a fresh signing job. No Gradle task or emulator receives the release secrets. The workflow never commits changes, rewrites tags or pushes a Pages branch.
+Only version tags publish releases. Every new `vX.Y.Z` tag publishes a regular GitHub release marked **Latest** and updates the signed F-Droid repository. [The release workflow](../.github/workflows/release.yml) runs the same checks, then downloads the tested unsigned release APK into a fresh signing job. No Gradle task or emulator receives the release secrets. The workflow never commits changes, rewrites tags or pushes a Pages branch.
 
 ## Set up the publisher once
 
@@ -28,6 +28,8 @@ gh secret set FDROID_PASSWORD --env release --repo T-vK/FossSlack
 ```
 
 ## Publish
+
+Write user-facing changes in `metadata/en-US/changelogs/<versionCode>.txt`, one item per line. The publisher uses this file for F-Droid and GitHub. Each release starts with a **Download APK** button and a plain text link. Both point directly to that version’s signed APK, even after the next release. The notes also link to F-Droid, the checksum and the full source changes.
 
 Set `versionName` in [version.properties](../version.properties) to a stable `X.Y.Z` and increase the positive integer `versionCode` for every release. Once those changes are committed and tested on main, tag that commit. For the first version, these commands use a lightweight tag and create no commits.
 

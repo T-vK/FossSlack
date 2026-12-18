@@ -4,7 +4,7 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 
-from release import Apk, PACKAGE, REPO_URL, read_version, sha256, check_index, check_upgrade
+from release import Apk, PACKAGE, REPO_URL, read_version, release_notes, sha256, check_index, check_upgrade
 
 
 class ReleaseTest(unittest.TestCase):
@@ -27,6 +27,26 @@ class ReleaseTest(unittest.TestCase):
             check_upgrade(new, new)
         with self.assertRaises(ValueError):
             check_upgrade(replace(new, signer="b" * 64), old)
+
+    def test_release_links_are_pinned_to_the_signed_asset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "FossSlack-v0.1.2.apk"
+            path.write_bytes(b"fixture")
+            current = Apk(path, "0.1.2", 3, "a" * 64)
+            previous = replace(current, name="0.1.1", code=2)
+            notes = release_notes(current, "• First change\n• Second change\n", previous)
+            base = "https://github.com/T-vK/FossSlack/releases/download/v0.1.2/"
+            self.assertTrue(notes.splitlines()[0].endswith(f"]({base}{path.name})"))
+            self.assertEqual(notes.count(base + path.name), 2)
+            self.assertIn("v0.1.2/docs/download-apk.svg", notes)
+            self.assertIn(base + "SHA256SUMS", notes)
+            self.assertIn("- First change\n- Second change", notes)
+            self.assertIn("compare/v0.1.1...v0.1.2", notes)
+            first = release_notes(current, "")
+            self.assertNotIn("What’s new", first)
+            self.assertIn("commits/v0.1.2", first)
+            with self.assertRaisesRegex(ValueError, "download name"):
+                release_notes(replace(current, name="0.1.3"), "")
 
     def test_index_integrity(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 
-from release import PACKAGE, read_version
+from release import GITHUB, PACKAGE, read_version
 
 
 def run():
@@ -44,6 +44,11 @@ def run():
         signed = root / "dist" / f"FossSlack-v{name}.apk"
         if published.read_bytes() != signed.read_bytes():
             raise ValueError("Mismatch between F-Droid and release APK")
+        url = f"{GITHUB}/releases/download/{tag}/{signed.name}"
+        if url not in (root / "dist/release.md").read_text().splitlines()[0]:
+            raise ValueError("Release button must download the signed APK")
+        if f'href="{url}"' not in (root / "site/fdroid/index.html").read_text():
+            raise ValueError("Incorrect APK link on the F-Droid page")
         if any((root / "site").rglob("*.p12")):
             raise ValueError("A keystore is in the public directory")
 

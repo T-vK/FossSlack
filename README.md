@@ -21,10 +21,10 @@ A small, unofficial Android client for one Slack workspace. Read your channels, 
 </p>
 </details>
 
-## Install a preview
+## Install FossSlack
 
 - **F-Droid** · [Add the signed repository](https://t-vk.github.io/FossSlack/fdroid/). You can also scan its QR code or paste the full URL from that page into **Settings → Repositories → +**. This is an independent repository.
-- **APK** · Download the APK from [GitHub Releases](https://github.com/T-vK/FossSlack/releases). Both channels ship the same signed file with package ID `io.github.tvk.fossslack`.
+- **APK** · Tap **Download APK** at the top of the [latest release](https://github.com/T-vK/FossSlack/releases/latest). Both channels ship the same signed file with package ID `io.github.tvk.fossslack`.
 
 FossSlack requires Android 8 or later and a current Android System WebView. Slack regularly [changes which browser versions it accepts](https://slack.com/help/articles/115002037526-System-requirements-for-using-Slack). If the login page reports an unsupported browser, update the WebView provider.
 
@@ -34,7 +34,7 @@ FossSlack requires Android 8 or later and a current Android System WebView. Slac
 2. Complete sign-in on Slack’s own website. Workspace sign-in can offer **sign in with a password instead**. Slack may also ask for an email code or a human check such as reCAPTCHA. FossSlack automatically rejects optional cookies on recognized Slack banners and follows Slack’s browser handoff inside the app. If the handoff page changes, you can still select **use Slack in your browser**.
 3. When Slack opens the workspace, FossSlack switches to its native inbox. No bot, manually copied token, developer console or separate server is needed.
 
-This preview uses Slack’s **web sign-in** inside the app. It has no privileged access to the official Android app. Workspaces that require an external identity provider, an approved mobile client or device management may block this flow. Only use FossSlack with workspaces where you have permission. Slack’s [API terms](https://slack.com/terms/api) apply to API use. Slack can change its web session format, live connection and unread summary endpoint at any time.
+FossSlack uses Slack’s **web sign-in** inside the app. It has no privileged access to the official Android app. Workspaces that require an external identity provider, an approved mobile client or device management may block this flow. Only use FossSlack with workspaces where you have permission. Slack’s [API terms](https://slack.com/terms/api) apply to API use. Slack can change its web session format, live connection and unread summary endpoint at any time.
 
 ## Messages and alerts
 

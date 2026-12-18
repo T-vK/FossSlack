@@ -14,6 +14,7 @@ from dataclasses import dataclass
 
 PACKAGE = "io.github.tvk.fossslack"
 REPO_URL = "https://t-vk.github.io/FossSlack/fdroid/repo"
+GITHUB = "https://github.com/T-vK/FossSlack"
 
 
 def require(condition, reason):
@@ -63,6 +64,32 @@ def check_upgrade(current, previous):
     require(current.code > previous.code, "Android versionCode must increase")
 
 
+def download_url(apk):
+    return f"{GITHUB}/releases/download/v{apk.name}/{apk.path.name}"
+
+
+def release_notes(apk, changes, previous=None, badge_ref=None):
+    """Keep downloads tied to this release even after a newer version is published."""
+    tag = f"v{apk.name}"
+    url = download_url(apk)
+    require(apk.path.name == f"FossSlack-{tag}.apk", "Unexpected APK download name")
+    badge = f"https://raw.githubusercontent.com/T-vK/FossSlack/{badge_ref or tag}/docs/download-apk.svg"
+    checksum = f"{GITHUB}/releases/download/{tag}/SHA256SUMS"
+    size = apk.path.stat().st_size / 1_000_000
+    notes = [
+        f"[![Download FossSlack {tag} APK]({badge})]({url})",
+        f"[FossSlack {tag} · {size:.1f} MB]({url}) · Android 8 or later · "
+        f"[Add to F-Droid]({REPO_URL.removesuffix('repo')}) · [SHA-256]({checksum})",
+    ]
+    bullets = [f"- {line.strip().removeprefix('•').strip()}"
+               for line in changes.splitlines() if line.strip()]
+    if bullets:
+        notes.extend(["## What’s new", "\n".join(bullets)])
+    path = f"compare/v{previous.name}...{tag}" if previous else f"commits/{tag}"
+    notes.append(f"[Full changelog]({GITHUB}/{path})")
+    return "\n\n".join(notes) + "\n"
+
+
 def load_key(name, destination):
     value = os.environ.pop(f"{name}_KEYSTORE_BASE64")
     require(value and os.environ.get(f"{name}_PASSWORD"), f"Missing {name} signing secrets")
@@ -86,8 +113,13 @@ def sign(tag):
     del os.environ["APK_PASSWORD"]
     current = Apk.verify(apk)
     require((current.name, current.code) == (name, code), "Incorrect version in APK")
-    for previous in Path("previous").glob("*.apk"):
-        check_upgrade(current, Apk.verify(previous))
+    previous = [Apk.verify(path) for path in Path("previous").glob("*.apk")]
+    for old in previous:
+        check_upgrade(current, old)
+    changelog = Path(f"metadata/en-US/changelogs/{code}.txt")
+    changes = changelog.read_text() if changelog.exists() else ""
+    latest = max(previous, key=lambda a: a.code, default=None)
+    (out / "release.md").write_text(release_notes(current, changes, latest))
     (out / "SHA256SUMS").write_text(f"{sha256(apk)}  {apk.name}\n")
     print(f"APK signing certificate SHA-256: {current.signer}")
 
@@ -150,6 +182,7 @@ def build_index():
     shutil.copyfile("metadata/en-US/images/icon.png", site / "fdroid/icon.png")
     html = Path("fdroid/index.html").read_text()
     html = html.replace("@URL@", REPO_URL).replace("@FINGERPRINT@", fingerprint)
+    html = html.replace("@APK_URL@", download_url(max(apks, key=lambda a: a.code)))
     for page in [site / "index.html", site / "fdroid/index.html"]:
         page.write_text(html)
     print(f"F-Droid URL: {REPO_URL}?fingerprint={fingerprint}")

@@ -20,10 +20,12 @@ The first release targets a single account, a native inbox, top-level text conve
 | JVM unit | Slack text, identity and origin validation, paging, cursor arithmetic, backoff and cancellation using a virtual clock |
 | HTTP integration | Real OkHttp calls to a local MockWebServer with synthetic responses, form encoding, redirects, workspace mismatch and rate limiting |
 | Android instrumentation | Keystore encryption, tamper detection, sign-out, Compose filtering, messaging, availability and private notifications |
-| Device journey | Real activity, Slack domain client, service and notification manager with a scripted RPC boundary. Covers sending, receiving, marking read, presence, background delivery, notification tap, stopping and signing out |
+| Device journey | A real activity, Slack client, service and Android notification manager with simulated Slack responses. Covers sending, receiving, read markers, presence, background delivery, notification taps, stopping and signing out |
 | Release | Guard tests plus a complete rehearsal with temporary signing keys and the release APK. Verifies APK identity, F-Droid signatures and identical bytes |
 
 Run instrumentation on a clean emulator. These tests manage a disposable local session, post notifications and grant the test app notification permission. No real account is required. Test reports are in `app/build/reports`.
+
+The background test stops the activity, waits for its immediate inbox check to finish, then simulates a new DM and channel mention. It waits in real time for the next scheduled poll without requesting a refresh. Both notifications must be present before the activity resumes. The test then follows each notification to its conversation and checks that opening one leaves the other alert intact. This takes at least 15 seconds and does not simulate prolonged Android Doze.
 
 ## Live smoke check
 

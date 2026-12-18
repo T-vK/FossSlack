@@ -33,6 +33,7 @@ class ScreenTest {
     )
     private var screen by mutableStateOf(workspace)
     private var refreshes = 0
+    private var interactions = 0
     private var statusLoads = 0
     private var delayStatusSave = false
     private val recipients = mutableListOf<Contact>()
@@ -40,6 +41,7 @@ class ScreenTest {
     private var roomScreen: Screen? = null
     private var replies: List<Message> = emptyList()
     private val actions = object : Actions {
+        override fun userInteraction() { interactions++ }
         override fun login() { screen = workspace }
         override fun logout() { screen = Screen(checkingLogin = false) }
         override fun open(room: Room) { screen = screen.copy(room = room) }
@@ -171,6 +173,49 @@ class ScreenTest {
         ui.onNodeWithTag("room-D1").performTouchInput { longClick() }
         ui.onNodeWithText("No favorites yet").assertIsDisplayed()
         ui.runOnIdle { assertTrue(screen.favorites.isEmpty()) }
+    }
+
+    @Test fun initialProfileChecksAvailabilityUntilSlackReportsActiveOrAway() {
+        show(workspace.copy(inbox = null))
+        ui.onNodeWithTag("profile").assertContentDescriptionContains("Checking availability").performClick()
+        ui.onNodeWithText("Example · Checking availability").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Away").assertDoesNotExist()
+        ui.onNodeWithTag("profile-presence").assertDoesNotExist()
+        ui.runOnIdle { screen = workspace }
+        ui.onNodeWithText("Example · Active").assertIsDisplayed()
+        ui.runOnIdle { screen = workspace.copy(inbox = workspace.inbox!!.copy(active = false)) }
+        ui.onNodeWithText("Example · Away").assertIsDisplayed()
+        ui.onNodeWithTag("profile-presence").assertIsOff() // Automatic presence can also be away.
+        ui.onNodeWithTag("dismiss-profile").performScrollTo().performClick()
+        ui.onNodeWithTag("profile").assertContentDescriptionContains("Away")
+    }
+
+    @Test fun userEditsReportInteractionButProfileUpdatesDoNot() {
+        fun edit(tag: String, text: String) {
+            val before = ui.runOnIdle { interactions }
+            ui.onNodeWithTag(tag).performTextReplacement(text)
+            ui.runOnIdle { assertTrue("No interaction from $tag", interactions > before) }
+        }
+
+        show()
+        ui.runOnIdle { assertEquals(0, interactions) }
+        edit("search", "sam")
+        edit("search", "")
+        ui.onNodeWithTag("new-dm").performClick()
+        edit("people-search", "avery")
+        ui.onNodeWithTag("back").performClick()
+        openStatus()
+        val before = ui.runOnIdle { interactions }
+        ui.runOnIdle { screen = screen.copy(status = ProfileStatus("Synced from Slack")) }
+        ui.onNodeWithTag("status-text").assertTextContains("Synced from Slack")
+        ui.runOnIdle { assertEquals(before, interactions) }
+        edit("status-text", "Writing")
+        ui.onNodeWithTag("status-emoji").performClick()
+        edit("emoji-search", ":coffee:")
+        ui.onNodeWithTag("use-emoji").performClick()
+        ui.onNodeWithTag("clear-after").performScrollTo().performClick()
+        ui.onNodeWithTag("duration").performScrollTo()
+        edit("duration", "3")
     }
 
     @Test fun profileShowsAvatarStatusAndAvailabilityWithRoomInitialsOnImageFailure() {

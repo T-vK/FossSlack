@@ -40,23 +40,45 @@ internal class SlackPresence(
 
     // An event belongs to one uninterrupted foreground session. A pending tap
     // cannot cross a pause/resume boundary, even if both changes occur in one main-loop turn.
-    private class Focus(val started: Long) { var lastSignal: Long? = null }
+    private class Focus(var pendingFocus: Long?) {
+        var pendingInput: Long? = null
+        var lastKeydown: Long? = null
+    }
     private val lock = Any()
     private var visible = true
     private var focus: Focus? = null
-    private var input: Channel<Focus>? = null
+    // The channel is only a wake-up. Pending timestamps survive a socket retry but
+    // never a visibility change. Access is serialized with the actual frame sends.
+    private var input: Channel<Unit>? = null
+
+    private fun window(): Focus? {
+        if (!visible) return null
+        return focus ?: Focus(clock()).also { focus = it }
+    }
 
     override fun foreground(visible: Boolean) {
         synchronized(lock) {
-            if (this.visible == visible) return
+            if (this.visible == visible && (!visible || focus != null)) return
             this.visible = visible
             focus = if (visible) Focus(clock()) else null
-            focus?.let { input?.trySend(it) }
+            if (visible) input?.trySend(Unit)
         }
     }
 
     override fun userInteraction() {
-        synchronized(lock) { focus?.let { input?.trySend(it) } }
+        synchronized(lock) {
+            val current = window() ?: return
+            current.pendingInput = clock()
+            input?.trySend(Unit)
+        }
+    }
+
+    override fun reportFocus() {
+        synchronized(lock) {
+            val current = window() ?: return
+            current.pendingFocus = clock()
+            input?.trySend(Unit)
+        }
     }
 
     override fun networkChanged() {
@@ -64,7 +86,7 @@ internal class SlackPresence(
     }
 
     override suspend fun connect(onConnected: () -> Unit) = owner.withLock {
-        synchronized(lock) { focus = if (visible) Focus(clock()) else null }
+        synchronized(lock) { window() }
         // A new route cancels a stale handshake, socket or ordinary backoff.
         // collectLatest waits for teardown before starting the replacement.
         network.collectLatest {
@@ -111,46 +133,60 @@ internal class SlackPresence(
         onConnected: () -> Unit,
     ) = coroutineScope {
         var id = 0L
-        fun send(type: String, reason: String? = null): Long = synchronized(lock) {
+        fun send(type: String, reason: String? = null): Long? = synchronized(lock) {
+            if (gateway.closed.isCompleted) return null
             val frame = buildJsonObject {
                 put("type", type)
                 put("id", ++id)
                 if (reason != null) put("reason", reason)
             }
-            if (!socket.send(frame.toString())) gateway.terminate()
+            if (!socket.send(frame.toString())) {
+                gateway.terminate()
+                return null
+            }
             id
         }
 
-        fun signal(window: Focus, interaction: Boolean): Boolean = synchronized(lock) {
-            if (focus !== window || gateway.closed.isCompleted) return false
+        fun signal(): Int = synchronized(lock) {
+            val current = focus ?: return 0
             val now = clock()
-            val last = window.lastSignal
-            val fresh = last == null && now - window.started < ACTIVITY_INTERVAL
-            if (!fresh && (!interaction || last != null && now - last < ACTIVITY_INTERVAL)) return false
-            send("tickle", if (fresh) "focus" else "keydown")
-            window.lastSignal = now
-            last == null || now - last >= 60_000
+            var count = 0
+            val pending = current.pendingFocus
+            if (pending != null && now - pending < ACTIVITY_INTERVAL) {
+                if (send("tickle", "focus") == null) return 0
+                count++
+            }
+            current.pendingFocus = null
+
+            // Focus doesn't suppress the first genuine interaction. A rejected
+            // frame stays pending for the next socket while the input is fresh.
+            val interaction = current.pendingInput ?: return count
+            val last = current.lastKeydown
+            if (now - interaction < ACTIVITY_INTERVAL && (last == null || now - last >= ACTIVITY_INTERVAL)) {
+                if (send("tickle", "keydown") == null) return count
+                current.lastKeydown = now
+                count++
+            }
+            current.pendingInput = null
+            count
         }
 
-        val inputs = Channel<Focus>(Channel.CONFLATED)
+        val inputs = Channel<Unit>(Channel.CONFLATED)
         synchronized(lock) {
             input = inputs
-            // A reconnect by itself is not a new focus event.
-            focus?.let { signal(it, interaction = false) }
+            signal()
         }
         try {
             if (gateway.closed.isCompleted) return@coroutineScope
             online.value = true
-            onConnected()
+            onConnected() // One initial refresh covers hello and any queued signals.
             launch {
-                for (window in inputs) {
-                    if (signal(window, interaction = true)) onConnected()
-                }
+                for (wake in inputs) repeat(signal()) { onConnected() }
             }
             val heartbeat = launch {
                 while (isActive) {
                     delay(heartbeatMillis)
-                    val ping = send("ping")
+                    val ping = send("ping") ?: break
                     val answered = withTimeoutOrNull(heartbeatMillis) {
                         while (gateway.pongs.receive() != ping) { /* stale reply */ }
                         true

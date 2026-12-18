@@ -32,7 +32,7 @@ data class Message(
 enum class Presence { AUTO, AWAY }
 internal data class PresenceStatus(val mode: Presence, val active: Boolean)
 
-/** Suspends for the connection's lifetime. Each hello may be delivered on any thread. */
+/** Requests a presence check after a hello or a successfully sent activity signal. */
 internal interface PresenceConnection {
     val connected: kotlinx.coroutines.flow.StateFlow<Boolean>? get() = null
     fun foreground(visible: Boolean) {}
@@ -41,6 +41,7 @@ internal interface PresenceConnection {
     val changes: Flow<String> get() = emptyFlow()
     suspend fun connect(onConnected: () -> Unit)
     fun userInteraction() {}
+    fun reportFocus() {}
 }
 
 data class Inbox(
@@ -59,7 +60,7 @@ internal interface Slack {
     val profile: Profile? get() = null
     val connection: PresenceConnection? get() = null
     suspend fun account(): Account
-    suspend fun inbox(): Inbox
+    suspend fun inbox(forcePresence: Boolean = false): Inbox
     suspend fun preview(roomId: String): Room? = null
     fun liveMessage(row: kotlinx.serialization.json.JsonObject, me: String): Message? = null
     suspend fun openDirect(userId: String): Room
@@ -97,6 +98,7 @@ data class Screen(
 )
 
 interface Actions {
+    fun userInteraction() {}
     fun loadStatus() {}
     fun saveStatus(status: ProfileStatus, startsAt: Long) {}
     fun cancelScheduledStatus() {}

@@ -46,7 +46,7 @@ FossSlack uses Slack’s **web sign-in** inside the app. It has no privileged ac
 - Open a conversation to see recent messages and mark the latest loaded message as read. Tap the reply arrow or reply count to open a thread. Replies stay in the thread. Returning to the conversation restores your draft.
 - Messages support common Slack formatting, links, mentions, emoji and Slack-hosted images. Tap a thumbnail to enlarge it and pinch to zoom. Animated files show a still frame. External image hosts are not loaded automatically. The composer sends text. Huddles and uploads are not supported.
 - Tap your picture or status at the top, then the status row to choose text and an emoji, use a preset, or clear a status. **Later** schedules one upcoming status on this device. Android may delay the start when asleep or offline. Slack handles automatic expiration once the status has been published. A delayed status whose end time has passed is skipped.
-- Use **Set yourself away** in the profile menu to set manual away. Turn it off to restore [automatic presence](https://docs.slack.dev/apis/web-api/user-presence-and-status/). Slack determines availability. FossSlack signals focus and user input only while visible.
+- Use **Set yourself away** in the profile menu to set manual away. Turn it off to restore [automatic presence](https://docs.slack.dev/apis/web-api/user-presence-and-status/). Slack determines the dot independently of your scheduled status. While you’re reading, FossSlack checks every 45 seconds that the phone is unlocked and the app still has focus before reporting focus in automatic mode. Taps and typing send throttled activity signals without sending keystrokes or touch coordinates. Pull down to refresh availability and messages.
 
 ## Notifications
 

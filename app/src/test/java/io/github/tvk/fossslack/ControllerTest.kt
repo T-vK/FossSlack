@@ -4,6 +4,7 @@ import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -30,6 +31,8 @@ private class FakePresence : PresenceConnection {
     val hellos = mutableListOf<() -> Unit>()
     var stops = 0
     var interactions = 0
+    var focusReports = 0
+    override fun reportFocus() { focusReports++ }
     var disconnect = false
 
     override suspend fun connect(onConnected: () -> Unit) {
@@ -88,7 +91,9 @@ private class FakeSlack(val userId: String = "U1") : Slack {
         return Account("Field", "T1", "Me", userId)
     }
 
-    override suspend fun inbox(): Inbox {
+    var forcedPresenceReads = 0
+    override suspend fun inbox(forcePresence: Boolean): Inbox {
+        if (forcePresence) forcedPresenceReads++
         checks++
         inboxGate?.await()
         inboxFailure?.let { throw it }
@@ -635,6 +640,64 @@ class ControllerTest {
         assertTrue(f.screen.inbox!!.active)
     }
 
+    @Test fun readingReportsFocusOnlyWhileResumedFocusedAndAutomatic() = runTest {
+        val f = Fixture(this)
+        val socket = FakePresence()
+        f.slack.connection = socket
+        f.start(alerts = true)
+        f.app.serviceRunning(true)
+        f.app.realTime(true)
+        socket.connected.value = true
+        var focused = true
+        val watch = backgroundScope.launch { f.app.watchFocus { focused } }
+        runCurrent()
+        tick(44_999)
+        assertEquals(0, socket.focusReports)
+        tick(1)
+        assertEquals(1, socket.focusReports)
+        assertEquals(0, socket.interactions)
+        focused = false // A locked phone, another window or system overlay
+        tick(45_000)
+        assertEquals(1, socket.focusReports)
+        focused = true
+        f.app.setPresence(Presence.AWAY)
+        tick(45_000)
+        assertEquals(1, socket.focusReports)
+        f.app.setPresence(Presence.AUTO)
+        runCurrent()
+        assertEquals(2, socket.focusReports) // Signal after the manual override clears.
+        socket.connected.value = false
+        tick(45_000)
+        assertEquals(2, socket.focusReports)
+        socket.connected.value = true
+        f.app.foreground(false)
+        tick(45_000)
+        assertTrue(f.screen.connected)
+        assertEquals(2, socket.focusReports)
+        watch.cancel()
+        f.app.foreground(true)
+        tick(45_000)
+        assertEquals(2, socket.focusReports)
+        assertEquals(listOf(Presence.AWAY, Presence.AUTO), f.slack.modes)
+    }
+
+    @Test fun slowAutomaticPresenceChangeIsConfirmedWithoutAnotherTap() = runTest {
+        val f = Fixture(this)
+        val socket = FakePresence()
+        f.slack.connection = socket
+        f.slack.serverActive = false
+        f.start()
+        runCurrent()
+        socket.hellos.single().invoke()
+        tick(2_000)
+        assertFalse(f.screen.inbox!!.active)
+        f.slack.serverActive = true
+        tick(4_000)
+        assertTrue(f.screen.inbox!!.active)
+        assertEquals(3, f.slack.presenceReads)
+        assertTrue(f.slack.modes.isEmpty())
+    }
+
     @Test fun helloRefreshesOnlyPresenceTwiceAndNeverAssumesASocketMakesYouActive() = runTest {
         val f = Fixture(this)
         val socket = FakePresence()
@@ -663,7 +726,7 @@ class ControllerTest {
         assertTrue(f.slack.modes.isEmpty())
     }
 
-    @Test fun onlyValidatedVisibleSessionsConnectAndForwardRealInteractionsAfterHello() = runTest {
+    @Test fun onlyValidatedVisibleSessionsCanQueueRealInputDuringAHandshake() = runTest {
         val f = Fixture(this)
         val socket = FakePresence()
         val login = CompletableDeferred<Unit>()
@@ -682,17 +745,19 @@ class ControllerTest {
         f.app.foreground(true)
         runCurrent()
         f.app.userInteraction()
-        assertEquals(0, socket.interactions)
+        assertEquals(1, socket.interactions)
         val firstHello = socket.hellos.single()
         firstHello()
         runCurrent()
         f.app.userInteraction()
-        assertEquals(1, socket.interactions)
+        assertEquals(2, socket.interactions)
         f.app.refresh()
+        runCurrent()
         f.app.serviceRunning(true)
         f.app.foreground(true)
         runCurrent()
         assertEquals(1, socket.hellos.size)
+        assertEquals(1, f.slack.forcedPresenceReads)
         f.app.foreground(false)
         f.app.userInteraction()
         runCurrent()
@@ -708,16 +773,16 @@ class ControllerTest {
         firstHello()
         runCurrent()
         f.app.userInteraction()
-        assertEquals(1, socket.interactions)
+        assertEquals(3, socket.interactions)
         socket.hellos.last().invoke()
         runCurrent()
         f.app.userInteraction()
-        assertEquals(2, socket.interactions)
+        assertEquals(4, socket.interactions)
         f.app.logout()
         f.app.userInteraction()
         tick(3_000)
         assertEquals(2, socket.stops)
-        assertEquals(2, socket.interactions)
+        assertEquals(4, socket.interactions)
         assertEquals(2, f.slack.presenceReads)
         assertNull(f.screen.inbox)
     }

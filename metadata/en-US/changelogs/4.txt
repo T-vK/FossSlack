@@ -1,0 +1,3 @@
+• Keep automatic availability up to date while reading, typing or searching. Focus checks stop when you leave the app or lock your phone.
+• Recover recent activity after a reconnect and check availability again when switching back from manual Away.
+• Pull down to refresh Slack’s availability result. The app shows a neutral indicator while waiting for the first result.

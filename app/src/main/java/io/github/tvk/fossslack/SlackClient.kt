@@ -55,6 +55,8 @@ internal class SlackClient(
     private val accountLock = Mutex()
     private var identity: Account? = null
     private val refreshLock = Mutex()
+    // A long roster refresh must not delay activity checks or changes to manual Away.
+    private val presenceLock = Mutex()
     @Volatile private var names: Map<String, String> = emptyMap()
     @Volatile private var directory: Map<String, Room> = emptyMap()
     private var avatars = emptyMap<String, String>()
@@ -85,7 +87,7 @@ internal class SlackClient(
         }
     }
 
-    override suspend fun inbox(): Inbox = refreshLock.withLock {
+    override suspend fun inbox(forcePresence: Boolean): Inbox = refreshLock.withLock {
         val me = account()
         if (now() >= namesUntil) refreshNames(me)
         val refresh = now() >= roomsUntil
@@ -105,12 +107,14 @@ internal class SlackClient(
                 else room.withActivity(info, me.userId)
             }
         }
-        if (now() >= presenceUntil) readPresence()
+        val current = presenceLock.withLock {
+            if (forcePresence || now() >= presenceUntil) readPresence() else status
+        }
         activity = rooms.associateBy(Room::id)
-        Inbox(rooms.map { it.withPreview() }, status.mode, status.active, contacts, avatarUrl = avatars[me.userId])
+        Inbox(rooms.map { it.withPreview() }, current.mode, current.active, contacts, avatarUrl = avatars[me.userId])
     }
 
-    override suspend fun refreshPresence(): PresenceStatus = refreshLock.withLock { readPresence() }
+    override suspend fun refreshPresence(): PresenceStatus = presenceLock.withLock { readPresence() }
 
     // Both hello refreshes and regular polling share the same server-authoritative
     // cache. A failed or cancelled refresh leaves it expired for the next poll.
@@ -118,8 +122,13 @@ internal class SlackClient(
         presenceUntil = Long.MIN_VALUE
         val result = rpc.call("users.getPresence", emptyMap())
         val mode = if (result.flag("manual_away") == true) Presence.AWAY else Presence.AUTO
-        status = PresenceStatus(mode, result.str("presence") == "active")
-        presenceUntil = now() + 30_000
+        val active = when (result.str("presence")) {
+            "active" -> mode == Presence.AUTO
+            "away" -> false
+            else -> invalid()
+        }
+        status = PresenceStatus(mode, active)
+        presenceUntil = now() + if (!active && mode == Presence.AUTO) 5_000 else 30_000
         return status
     }
 
@@ -472,7 +481,7 @@ internal class SlackClient(
         rpc.call("conversations.mark", channel(roomId) + ("ts" to timestamp))
     }
 
-    override suspend fun presence(value: Presence) = refreshLock.withLock {
+    override suspend fun presence(value: Presence) = presenceLock.withLock {
         val mode = if (value == Presence.AWAY) "away" else "auto"
         rpc.call("users.setPresence", mapOf("presence" to mode))
         presenceUntil = Long.MIN_VALUE

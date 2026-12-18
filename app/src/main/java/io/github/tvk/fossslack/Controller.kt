@@ -38,7 +38,6 @@ internal class Controller(
     private var jobs = SupervisorJob(scope.coroutineContext[Job])
     private var polling: Job? = null
     private var presenceJob: Job? = null
-    private var liveConnection: PresenceConnection? = null
     private var conversation: Job? = null
     private var tracker: Alerts? = null
     private var notificationRoom: Target? = null
@@ -82,7 +81,6 @@ internal class Controller(
         jobs = SupervisorJob(scope.coroutineContext[Job])
         polling = null
         presenceJob = null
-        liveConnection = null
         slack = null
         tracker = null
         pauseUntil = 0L
@@ -140,13 +138,12 @@ internal class Controller(
     }
 
     private fun syncSocket(client: Slack) {
+        client.connection?.foreground(visible)
         if (!needSocket) {
             presenceJob?.cancel()
             presenceJob = null
-            liveConnection = null
             mutable.update { it.copy(connected = false) }
         } else {
-            client.connection?.foreground(visible)
             if (screen.account != null) startPresence(client)
         }
     }
@@ -156,7 +153,24 @@ internal class Controller(
     }
 
     fun userInteraction() {
-        if (visible && presenceJob?.isActive == true) liveConnection?.userInteraction()
+        // The gateway can hold a recent input until its handshake completes.
+        if (visible && presenceJob?.isActive == true) slack?.connection?.userInteraction()
+    }
+
+    // Reading a long message may involve no touch events. Report actual window
+    // focus separately from input. The activity cancels this on pause, even
+    // when the notification service keeps its own socket open.
+    suspend fun watchFocus(focused: () -> Boolean) {
+        while (currentCoroutineContext().isActive) {
+            delay(45_000)
+            if (focused()) reportFocus()
+        }
+    }
+
+    fun reportFocus() {
+        if (visible && screen.connected && screen.inbox?.presence == Presence.AUTO) {
+            slack?.connection?.reportFocus()
+        }
     }
 
     /** A single socket survives navigation and can stay connected without signaling input. */
@@ -165,7 +179,7 @@ internal class Controller(
         val connection = client.connection ?: return
         // A sibling of polling so refresh, navigation and alerts never restart the socket.
         presenceJob = scope.launch(jobs) {
-            val hellos = Channel<Unit>(Channel.CONFLATED)
+            val presenceChecks = Channel<Unit>(Channel.CONFLATED)
             val inboxChanges = Channel<Unit>(Channel.CONFLATED)
             val status = launch {
                 connection.connected?.collect { up ->
@@ -176,15 +190,18 @@ internal class Controller(
             val incoming = launch {
                 connection.events.collect { event -> receive(client, event) }
             }
-            var listening = true
             launch {
-                hellos.receiveAsFlow().collectLatest {
-                    if (listening) liveConnection = connection
+                presenceChecks.receiveAsFlow().collectLatest {
                     if (!visible) return@collectLatest
                     updatePresence(client)
-                    // The initial hello can precede Slack's propagated presence change.
+                    // Slack may still return the old state just after receiving activity.
                     delay(2_000)
                     if (visible) updatePresence(client)
+                    val inbox = screen.inbox
+                    if (visible && inbox?.presence == Presence.AUTO && !inbox.active) {
+                        delay(4_000)
+                        if (visible && screen.inbox?.active == false) updatePresence(client)
+                    }
                 }
             }
             // Reconcile edits, partial events and membership changes even if the
@@ -209,20 +226,18 @@ internal class Controller(
                 }
             }
             try {
-                connection.connect { hellos.trySend(Unit) }
+                connection.connect { presenceChecks.trySend(Unit) }
             } catch (_: IOException) {
                 // Continue with the normal Web API polls when the socket is unavailable.
             } catch (_: SlackError) {
                 // A workspace may support regular messaging but decline the socket.
             } finally {
-                listening = false
-                if (isActive) liveConnection = null
                 status.cancel()
                 incoming.cancel()
                 if (isActive) mutable.update { it.copy(connected = false) }
                 activity.cancel()
                 badges.cancel()
-                hellos.close()
+                presenceChecks.close()
             }
         }
     }
@@ -336,7 +351,7 @@ internal class Controller(
     private val inboxLock = Mutex()
 
     private suspend fun refreshInbox(client: Slack, force: Boolean = false) = inboxLock.withLock {
-        val inbox = client.inbox()
+        val inbox = client.inbox(forcePresence = force)
         currentCoroutineContext().ensureActive()
         val account = screen.account ?: return@withLock
         val previous = screen.inbox?.rooms.orEmpty().associateBy(Room::id)
@@ -707,6 +722,8 @@ internal class Controller(
             try {
                 client.presence(value)
                 currentCoroutineContext().ensureActive()
+                // The original tap may have reached Slack while manual Away was still set.
+                if (visible && value == Presence.AUTO) client.connection?.reportFocus()
                 monitor()
             } catch (e: SlackError) { problem(e) }
         }

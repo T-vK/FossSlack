@@ -75,7 +75,8 @@ class SlackPresenceTest {
     @Test fun scopedHandshakeWaitsForHelloAndThrottlesRealInput() = runBlocking {
         withTimeout(5_000) {
             upgrade()
-            val job = launch { presence.connect { connected.complete(Unit) } }
+            val callbacks = Channel<Unit>(Channel.UNLIMITED)
+            val job = launch { presence.connect { callbacks.trySend(Unit) } }
             val peer = opened.receive()
             val request = original.await()
             // OkHttp normalizes wss to https before passing it to interceptors.
@@ -86,24 +87,149 @@ class SlackPresenceTest {
             assertEquals("T1-1", request.url.queryParameter("gateway_server"))
             assertEquals(session.workspaceCookie, request.header("Cookie"))
             assertFalse(request.url.query.orEmpty().contains(session.workspaceCookie))
-            assertFalse(connected.isCompleted)
+            assertTrue(callbacks.tryReceive().isFailure)
             assertFalse(presence.connected.value)
             assertTrue(peer.send("""{"type":"hello"}"""))
-            connected.await()
+            callbacks.receive()
             assertTrue(presence.connected.value)
             val focus = nextTickle()
             assertEquals("focus", focus.getValue("reason").jsonPrimitive.content)
+            assertTrue(callbacks.tryReceive().isFailure)
 
+            presence.userInteraction()
+            callbacks.receive()
+            val keydown = nextTickle()
+            assertEquals("keydown", keydown.getValue("reason").jsonPrimitive.content)
+            assertNotEquals(focus["id"], keydown["id"])
             now.addAndGet(19_999)
             presence.userInteraction()
             assertNull(withTimeoutOrNull(200) { messages.receive() })
+            assertTrue(callbacks.tryReceive().isFailure)
             now.incrementAndGet()
             presence.userInteraction()
-            assertNotEquals(focus["id"], nextTickle()["id"])
+            callbacks.receive()
+            assertNotEquals(keydown["id"], nextTickle()["id"])
             job.cancelAndJoin()
             stopped.receive()
             assertFalse(presence.connected.value)
             assertEquals(1, server.requestCount)
+        }
+    }
+
+    @Test fun explicitAutoRefreshesFocusEvenDuringKeydownCooldownAndOnlyWhileVisible() = runBlocking {
+        withTimeout(5_000) {
+            upgrade()
+            val callbacks = Channel<Unit>(Channel.UNLIMITED)
+            val job = launch { presence.connect { callbacks.trySend(Unit) } }
+            opened.receive().send("""{"type":"hello"}""")
+            callbacks.receive()
+            nextTickle()
+            presence.userInteraction()
+            callbacks.receive()
+            assertEquals("keydown", nextTickle().getValue("reason").jsonPrimitive.content)
+            presence.reportFocus()
+            callbacks.receive()
+            assertEquals("focus", nextTickle().getValue("reason").jsonPrimitive.content)
+            presence.userInteraction()
+            assertNull(withTimeoutOrNull(100) { messages.receive() })
+            presence.foreground(false)
+            presence.reportFocus()
+            presence.userInteraction()
+            assertNull(withTimeoutOrNull(100) { messages.receive() })
+            assertTrue(callbacks.tryReceive().isFailure)
+            job.cancelAndJoin()
+            stopped.receive()
+        }
+    }
+
+    @Test fun freshInputQueuedWithFocusBeforeHelloSendsBothAndRefreshesOnce() = runBlocking {
+        withTimeout(5_000) {
+            upgrade()
+            presence.foreground(false)
+            val callbacks = Channel<Unit>(Channel.UNLIMITED)
+            val job = launch { presence.connect { callbacks.trySend(Unit) } }
+            val peer = opened.receive()
+            presence.foreground(true)
+            presence.userInteraction()
+            presence.userInteraction()
+            peer.send("""{"type":"hello"}""")
+            callbacks.receive()
+            assertEquals("focus", nextTickle().getValue("reason").jsonPrimitive.content)
+            assertEquals("keydown", nextTickle().getValue("reason").jsonPrimitive.content)
+            assertNull(withTimeoutOrNull(100) { messages.receive() })
+            assertTrue(callbacks.tryReceive().isFailure)
+            job.cancelAndJoin()
+            stopped.receive()
+        }
+    }
+
+    @Test fun delayedHelloKeepsOnlyTheLatestRealInputAndDropsStaleFocus() = runBlocking {
+        withTimeout(5_000) {
+            upgrade()
+            val job = launch { presence.connect {} }
+            val peer = opened.receive()
+            presence.userInteraction()
+            now.addAndGet(30_000)
+            presence.userInteraction()
+            now.addAndGet(19_999)
+            peer.send("""{"type":"hello"}""")
+            assertEquals("keydown", nextTickle().getValue("reason").jsonPrimitive.content)
+            assertNull(withTimeoutOrNull(100) { messages.receive() })
+            job.cancelAndJoin()
+            stopped.receive()
+        }
+    }
+
+    @Test fun rejectedHandshakeRetainsRecentInputForOneSuccessfulConnectionOnly() = runBlocking {
+        withTimeout(5_000) {
+            repeat(3) { upgrade() }
+            val callbacks = Channel<Unit>(Channel.UNLIMITED)
+            val job = launch { presence.connect { callbacks.trySend(Unit) } }
+            val rejected = opened.receive()
+            now.addAndGet(30_000)
+            presence.userInteraction()
+            rejected.send("""{"type":"error","error":{"code":1}}""")
+            stopped.receive()
+            assertTrue(messages.tryReceive().isFailure)
+            assertTrue(callbacks.tryReceive().isFailure)
+            presence.networkChanged()
+            opened.receive().send("""{"type":"hello"}""")
+            callbacks.receive()
+            assertEquals("keydown", nextTickle().getValue("reason").jsonPrimitive.content)
+            presence.networkChanged()
+            stopped.receive()
+            opened.receive().send("""{"type":"hello"}""")
+            callbacks.receive()
+            assertNull(withTimeoutOrNull(100) { messages.receive() })
+            assertTrue(callbacks.tryReceive().isFailure)
+            job.cancelAndJoin()
+            stopped.receive()
+        }
+    }
+
+    @Test fun inputDuringReconnectIsDeliveredUnlessItExpiredOrTheAppWasHidden() = runBlocking {
+        withTimeout(5_000) {
+            repeat(4) { upgrade() }
+            val job = launch { presence.connect {} }
+            opened.receive().send("""{"type":"hello"}""")
+            nextTickle()
+            repeat(3) { attempt ->
+                presence.networkChanged()
+                val next = opened.receive()
+                stopped.receive()
+                now.addAndGet(30_000)
+                presence.userInteraction()
+                when (attempt) {
+                    1 -> now.addAndGet(20_000)
+                    2 -> presence.foreground(false)
+                }
+                next.send("""{"type":"hello"}""")
+                presence.connected.first { it }
+                if (attempt == 0) assertEquals("keydown", nextTickle().getValue("reason").jsonPrimitive.content)
+                assertNull(withTimeoutOrNull(100) { messages.receive() })
+            }
+            job.cancelAndJoin()
+            stopped.receive()
         }
     }
 

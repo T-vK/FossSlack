@@ -104,6 +104,7 @@ internal fun StatusEditor(state: Screen, actions: Actions, back: () -> Unit) {
             OutlinedTextField(
                 value = text,
                 onValueChange = {
+                    if (text != it) actions.userInteraction()
                     edited = true
                     text = it
                 },
@@ -149,7 +150,10 @@ internal fun StatusEditor(state: Screen, actions: Actions, back: () -> Unit) {
                         )
                     }
                     if (later) {
-                        DateTimeRow("start", start) { start = it }
+                        DateTimeRow("start", start) {
+                            actions.userInteraction()
+                            start = it
+                        }
                         Text(
                             "One upcoming status per workspace. Android may delay the start while your device sleeps.",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -173,8 +177,22 @@ internal fun StatusEditor(state: Screen, actions: Actions, back: () -> Unit) {
                     }
                     when (clear) {
                         Clear.NEVER -> Unit
-                        Clear.AT -> DateTimeRow("end", end) { edited = true; end = it }
-                        Clear.AFTER -> DurationRow(amount, unit, { amount = it }, { unit = it })
+                        Clear.AT -> DateTimeRow("end", end) {
+                            actions.userInteraction()
+                            edited = true
+                            end = it
+                        }
+                        Clear.AFTER -> DurationRow(
+                            amount, unit,
+                            change = {
+                                if (amount != it) actions.userInteraction()
+                                amount = it
+                            },
+                            select = {
+                                actions.userInteraction()
+                                unit = it
+                            },
+                        )
                     }
                     if (invalidTime != null) Text(
                         invalidTime, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium,
@@ -210,7 +228,8 @@ internal fun StatusEditor(state: Screen, actions: Actions, back: () -> Unit) {
             })
         }
     }
-    if (picking) EmojiPicker(emoji, dismiss = { picking = false }) {
+    if (picking) EmojiPicker(emoji, interaction = actions::userInteraction, dismiss = { picking = false }) {
+        actions.userInteraction()
         edited = true
         emoji = it
         picking = false
@@ -324,7 +343,7 @@ private val favorites = presets.map { it.name } + listOf(
 )
 
 @Composable
-private fun EmojiPicker(current: String, dismiss: () -> Unit, select: (String) -> Unit) {
+private fun EmojiPicker(current: String, interaction: () -> Unit, dismiss: () -> Unit, select: (String) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     val term = query.trim().trim(':').lowercase()
     val custom = LocalCustomEmoji.current
@@ -339,7 +358,12 @@ private fun EmojiPicker(current: String, dismiss: () -> Unit, select: (String) -
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
-                    value = query, onValueChange = { query = it }, singleLine = true,
+                    value = query,
+                    onValueChange = {
+                        if (query != it) interaction()
+                        query = it
+                    },
+                    singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("emoji-search"),
                     label = { Text("Search or type :name:") },
                 )

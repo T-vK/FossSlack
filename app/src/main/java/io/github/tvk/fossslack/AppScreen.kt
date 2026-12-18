@@ -109,6 +109,7 @@ private fun AccountScreen(state: Screen, actions: Actions, appearance: ThemePref
                     page == Page.STATUS -> StatusEditor(state, actions) { page = Page.WORKSPACE }
                     page == Page.NEW_DM -> ContactPicker(
                         account, state.inbox?.contacts.orEmpty(),
+                        interaction = actions::userInteraction,
                         back = { page = Page.WORKSPACE },
                         select = {
                             page = Page.WORKSPACE

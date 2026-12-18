@@ -94,7 +94,7 @@ class ProfileTest {
         }
         private val client = object : Slack by SlackClient(rpc) {
             override suspend fun account() = Account("Fixture", "T1", "Lin", "U1")
-            override suspend fun inbox() = Inbox(emptyList(), Presence.AUTO, false)
+            override suspend fun inbox(forcePresence: Boolean) = Inbox(emptyList(), Presence.AUTO, false)
         }
         val controller = Controller(
             scope.backgroundScope, post = { _, _ -> }, clear = { pending = null },

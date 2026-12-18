@@ -87,7 +87,7 @@ class SlackClientTest {
                 {"id":"C1","latest":"9.2"},
                 {"id":"C2","latest_message":{"ts":"10.2","user":"W2","text":"Ready &amp; waiting"}}
             ],"mpims":[{"id":"G6","latest":{"ts":"10.8","user":"U4","files":[{"name":"log.txt"}]}}]}""")
-            expect("users.getPresence")
+            expect("users.getPresence", """{"presence":"active"}""")
             expect("conversations.open", """{"channel":{"id":"D3"}}""")
         }
         val client = SlackClient(rpc) { 0L }
@@ -114,7 +114,7 @@ class SlackClientTest {
             expect("users.conversations", """{"channels":[{"id":"D3","user":"U3"},{"id":"C1"}]}""")
             expect("client.counts", """{"ims":[{"id":"D3","last_read":"3","has_unreads":true,
                 "unread_count_display":7,"unread_count":8}]}""")
-            expect("users.getPresence")
+            expect("users.getPresence", """{"presence":"active"}""")
             expect("conversations.history", """{"messages":[{"ts":"10.5","user":"U3","text":"fallback",
                 "blocks":[{"type":"rich_text","elements":[{"type":"rich_text_section","elements":[
                     {"type":"text","text":"Hello "},{"type":"user","user_id":"W2"}]}]}]}]}""") {
@@ -145,7 +145,7 @@ class SlackClientTest {
             expect("users.list", users)
             expect("users.conversations", """{"channels":[{"id":"C1","name":"team"}]}""")
             expect("client.counts", counts)
-            expect("users.getPresence")
+            expect("users.getPresence", """{"presence":"active"}""")
             expect("conversations.history", """{"messages":[
                 {"ts":"10.3","user":"W2","text":"my reply"},
                 {"ts":"10.4","user":"U3","text":"newest"},
@@ -182,7 +182,7 @@ class SlackClientTest {
             expect("users.list", users)
             expect("users.conversations", """{"channels":[{"id":"D3","user":"U3"}]}""")
             expect("client.counts", counts)
-            expect("users.getPresence")
+            expect("users.getPresence", """{"presence":"active"}""")
             expect("conversations.history", """{"messages":[
                 {"ts":"4","user":"U3","text":"last"},{"ts":"3","user":"U3","text":"second"},
                 {"ts":"2","user":"U3","text":"first"}
@@ -207,7 +207,7 @@ class SlackClientTest {
             expect("users.list", users)
             expect("users.conversations", """{"channels":[{"id":"D3","user":"U3"}]}""")
             expect("client.counts", """{"ims":[]}""")
-            expect("users.getPresence")
+            expect("users.getPresence", """{"presence":"active"}""")
             expect("conversations.history", """{"messages":[{"ts":"10","text":"old"}]}""")
             expect("conversations.history", """{"messages":[{"ts":"11","attachments":[{"title":"New report"}]}]}""")
             expect("client.counts", """{"ims":[]}""")
@@ -402,6 +402,53 @@ class SlackClientTest {
         errorCode("offline") { client.refreshPresence() }
         assertTrue(client.inbox().active)
         rpc.done()
+    }
+
+    @Test fun pullToRefreshBypassesAwayAndInvalidRepliesDoNotBecomeAway() = runBlocking {
+        val rpc = Script().apply {
+            expect("auth.test", auth)
+            expect("users.list", users)
+            expect("users.conversations", """{"channels":[]}""")
+            expect("client.counts", """{"channels":[]}""")
+            expect("users.getPresence", """{"presence":"away","manual_away":false}""")
+            expect("client.counts", """{"channels":[]}""")
+            expect("users.getPresence", """{"presence":"active"}""")
+            expect("users.getPresence", """{"online":true}""")
+            expect("users.getPresence", """{"presence":"active","manual_away":true}""")
+        }
+        val client = SlackClient(rpc) { 0L }
+        assertFalse(client.inbox().active)
+        assertTrue(client.inbox(forcePresence = true).active)
+        errorCode("invalid_response") { client.refreshPresence() }
+        assertEquals(PresenceStatus(Presence.AWAY, false), client.refreshPresence())
+        rpc.done()
+    }
+
+    @Test fun presenceCanRefreshWhileTheContactDirectoryIsStillLoading() = runBlocking {
+        val pending = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val client = SlackClient(Rpc { method, _ ->
+            val reply = when (method) {
+                "auth.test" -> auth
+                "users.list" -> {
+                    pending.complete(Unit)
+                    release.await()
+                    users
+                }
+                "users.getPresence" -> """{"presence":"active"}"""
+                "users.conversations", "client.counts" -> """{"channels":[]}"""
+                else -> error("Unexpected method $method")
+            }
+            Json.parseToJsonElement(reply).jsonObject
+        })
+        val inbox = async { client.inbox() }
+        pending.await()
+        try {
+            assertTrue(kotlinx.coroutines.withTimeout(2_000) { client.refreshPresence() }.active)
+        } finally {
+            release.complete(Unit)
+        }
+        assertTrue(inbox.await().active)
     }
 
     @Test fun startsFirstDirectMessageInEmptyWorkspaceThenRefreshesMembership() = runBlocking {

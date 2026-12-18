@@ -2,6 +2,7 @@ package io.github.tvk.fossslack
 
 import android.Manifest
 import android.app.Application
+import android.app.KeyguardManager
 import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -10,6 +11,7 @@ import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -19,6 +21,9 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.*
 
 class FossSlackApp : Application() {
@@ -77,6 +82,7 @@ class MainActivity : ComponentActivity(), Actions {
     private val controller get() = app.controller
     private var signingIn by mutableStateOf(false)
     private var requestLive = false
+    private var resumedSinceStart = false
     private val requestPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
         if (allowed) startAlerts(requestLive) else controller.error("Allow notifications in Android settings to receive alerts.")
     }
@@ -90,6 +96,16 @@ class MainActivity : ComponentActivity(), Actions {
             Configuration.UI_MODE_NIGHT_YES
         applyWindowTheme(!signingIn && appearance.mode.isDark(systemDark))
         if (savedInstanceState == null) handleNotification(intent)
+        lifecycleScope.launch {
+            val power = getSystemService(PowerManager::class.java)
+            val keyguard = getSystemService(KeyguardManager::class.java)
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                controller.watchFocus {
+                    !signingIn && hasWindowFocus() && power?.isInteractive == true &&
+                        keyguard?.isKeyguardLocked == false
+                }
+            }
+        }
         setContent {
             val state by controller.state.collectAsStateWithLifecycle()
             val dark = appearance.mode.isDark(isSystemInDarkTheme())
@@ -140,13 +156,24 @@ class MainActivity : ComponentActivity(), Actions {
 
     override fun onUserInteraction() {
         super.onUserInteraction()
-        controller.userInteraction()
+        userInteraction()
     }
+
+    override fun userInteraction() = controller.userInteraction()
 
     override fun onStart() {
         super.onStart()
+        resumedSinceStart = false
         controller.foreground(true)
         if (controller.state.value.alerts) startAlerts()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // A temporary overlay can pause the activity without stopping it. A full
+        // restart already reports foreground entry in onStart.
+        if (resumedSinceStart && !signingIn) controller.reportFocus()
+        resumedSinceStart = true
     }
 
     override fun onStop() {
@@ -198,7 +225,7 @@ class MainActivity : ComponentActivity(), Actions {
     override fun back() = controller.back()
     override fun refresh() = controller.refresh()
     override fun draft(text: String) {
-        controller.userInteraction() // Soft keyboard input may not dispatch a key event.
+        userInteraction() // Soft keyboard input may not dispatch a key event.
         controller.draft(text)
     }
     override fun send() = controller.send()

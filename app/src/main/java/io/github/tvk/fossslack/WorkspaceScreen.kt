@@ -47,6 +47,12 @@ internal fun Workspace(
     val focus = LocalFocusManager.current
     val colors = MaterialTheme.colorScheme
     val collapsed = searching || query.isNotEmpty()
+    fun chooseOption(action: () -> Unit) {
+        actions.userInteraction()
+        overflow = false
+        action()
+    }
+
     BackHandler(enabled = collapsed && !profile && !overflow) {
         query = ""
         focus.clearFocus()
@@ -92,7 +98,7 @@ internal fun Workspace(
             Spacer(Modifier.width(10.dp))
             SearchBox(
                 query, "Search", "search", Modifier.weight(1f),
-                onFocus = { searching = it },
+                interaction = actions::userInteraction, onFocus = { searching = it },
             ) { query = it }
             Box {
                 Tool("more", "More options", Icons.Rounded.MoreVert) {
@@ -102,17 +108,20 @@ internal fun Workspace(
                 DropdownMenu(expanded = overflow, onDismissRequest = { overflow = false }) {
                     DropdownMenuItem(
                         text = { Text("New message") }, leadingIcon = { Icon(Icons.Rounded.Edit, null) },
-                        onClick = { overflow = false; compose() }, modifier = Modifier.testTag("new-dm-menu"),
+                        onClick = { chooseOption(compose) },
+                        modifier = Modifier.testTag("new-dm-menu"),
                     )
                     DropdownMenuItem(
                         text = { Text("Refresh") }, leadingIcon = { Icon(Icons.Rounded.Refresh, null) },
-                        onClick = { overflow = false; actions.refresh() }, enabled = !state.refreshing,
+                        onClick = { chooseOption(actions::refresh) },
+                        enabled = !state.refreshing,
                         modifier = Modifier.testTag("refresh"),
                     )
                     HorizontalDivider()
                     DropdownMenuItem(
                         text = { Text("Account and alerts") }, leadingIcon = { Icon(Icons.Rounded.Settings, null) },
-                        onClick = { overflow = false; preferences() }, modifier = Modifier.testTag("account"),
+                        onClick = { chooseOption(preferences) },
+                        modifier = Modifier.testTag("account"),
                     )
                 }
             }
@@ -141,18 +150,31 @@ private fun statusLabel(state: Screen): String {
     }
 }
 
+private fun availability(active: Boolean?) = when (active) {
+    true -> "Active"
+    false -> "Away"
+    null -> "Checking availability"
+}
+
 @Composable
 private fun ProfileAvatar(account: Account, state: Screen) {
     val colors = MaterialTheme.colorScheme
-    val active = state.inbox?.active == true
+    val active = state.inbox?.active
     Box(Modifier.size(50.dp)) {
         Avatar(account.user, Modifier.size(44.dp).align(Alignment.Center), state.inbox?.avatarUrl)
         Box(
             Modifier.align(Alignment.BottomEnd).size(16.dp).background(colors.surface, CircleShape)
-                .padding(2.dp).background(if (active) colors.primary else colors.outline, CircleShape)
-                .semantics { contentDescription = if (active) "Active" else "Away" },
+                .padding(2.dp).background(
+                    when (active) {
+                        true -> colors.primary
+                        false -> colors.outline
+                        null -> colors.surfaceVariant
+                    }, CircleShape,
+                )
+                .semantics { contentDescription = availability(active) },
         ) {
-            if (!active) Spacer(Modifier.fillMaxSize().padding(3.dp).background(colors.surface, CircleShape))
+            if (active == null) Icon(Icons.Rounded.MoreHoriz, null, Modifier.fillMaxSize(), tint = colors.onSurfaceVariant)
+            if (active == false) Spacer(Modifier.fillMaxSize().padding(3.dp).background(colors.surface, CircleShape))
         }
     }
 }
@@ -176,15 +198,19 @@ private fun ProfileMenu(
                 Column(Modifier.weight(1f)) {
                     Text(account.user, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                     Text(
-                        account.team + if (state.inbox?.active == true) " · Active" else " · Away",
+                        "${account.team} · ${availability(state.inbox?.active)}",
                         color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
                     )
                 }
-                Tool("dismiss-profile", "Close profile", Icons.Rounded.Close, dismiss)
+                Tool("dismiss-profile", "Close profile", Icons.Rounded.Close) {
+                    actions.userInteraction()
+                    dismiss()
+                }
             }
             HorizontalDivider(Modifier.padding(horizontal = 12.dp))
             Row(
                 Modifier.fillMaxWidth().testTag("edit-status").clickable {
+                    actions.userInteraction()
                     dismiss()
                     editStatus()
                 }.padding(16.dp),
@@ -212,7 +238,10 @@ private fun ProfileMenu(
                     "Set yourself away",
                     "Turn off to let Slack set your availability automatically.",
                     inbox.presence == Presence.AWAY, "profile-presence",
-                ) { actions.setPresence(if (it) Presence.AWAY else Presence.AUTO) }
+                ) {
+                    actions.userInteraction()
+                    actions.setPresence(if (it) Presence.AWAY else Presence.AUTO)
+                }
             }
             Spacer(Modifier.height(16.dp))
         }
@@ -222,12 +251,17 @@ private fun ProfileMenu(
 @Composable
 private fun SearchBox(
     query: String, placeholder: String, tag: String, modifier: Modifier,
-    onFocus: (Boolean) -> Unit = {}, change: (String) -> Unit,
+    interaction: () -> Unit, onFocus: (Boolean) -> Unit = {}, change: (String) -> Unit,
 ) {
     val focus = LocalFocusManager.current
     val colors = MaterialTheme.colorScheme
     BasicTextField(
-        value = query, onValueChange = change, singleLine = true,
+        value = query,
+        onValueChange = {
+            if (it != query) interaction()
+            change(it)
+        },
+        singleLine = true,
         modifier = modifier.background(colors.surfaceVariant, CircleShape)
             .testTag(tag).onFocusChanged { onFocus(it.isFocused) }
             .semantics { contentDescription = placeholder },
@@ -258,7 +292,7 @@ private fun SearchBox(
 
 @Composable
 internal fun ContactPicker(
-    account: Account, contacts: List<Contact>,
+    account: Account, contacts: List<Contact>, interaction: () -> Unit,
     back: () -> Unit, select: (Contact) -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -272,9 +306,10 @@ internal fun ContactPicker(
     }
     Column(Modifier.fillMaxSize()) {
         Bar("New direct message", back)
-        SearchBox(query, "Search people", "people-search", Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-            query = it
-        }
+        SearchBox(
+            query, "Search people", "people-search", Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            interaction = interaction,
+        ) { query = it }
         if (matches.isEmpty()) Empty("No matching people")
         else key(query) {
             LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

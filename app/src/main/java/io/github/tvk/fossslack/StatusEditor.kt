@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -323,18 +324,27 @@ private fun DateTimeRow(tag: String, epoch: Long, change: (Long) -> Unit) {
 }
 
 @Composable
-internal fun StatusEmoji(code: String, compact: Boolean = false) {
+internal fun StatusEmoji(code: String, onAvatar: Boolean = false) {
     val name = code.trim(':')
-    val glyph = standardEmoji(name)
+    val glyph = standardEmoji(name) ?: (LocalEmojiData.current[name] as? EmojiValue.Glyph)?.text
+    // The badge is an icon inside a fixed-size photo. The editor follows the user's font scale.
+    val body = MaterialTheme.typography.bodyLarge
+    val style = if (onAvatar) with(LocalDensity.current) {
+        body.copy(fontSize = 18.dp.toSp(), lineHeight = 22.dp.toSp(), letterSpacing = 0.sp)
+    } else body.copy(fontSize = 19.sp, lineHeight = 24.sp)
+    val description = Modifier.semantics { contentDescription = ":$name:" }
+    // Let the font measure glyphs. A fixed dp box clips the baseline at larger font scales.
+    if (glyph != null) {
+        Text(glyph, description, style = style, maxLines = 1, softWrap = false)
+        return
+    }
+    val side = with(LocalDensity.current) { style.lineHeight.toDp() }
     Box(
-        Modifier.size(if (compact) 16.dp else 24.dp).semantics { contentDescription = ":$name:" },
+        Modifier.size(side).then(description),
         contentAlignment = Alignment.Center,
     ) {
-        when {
-            glyph != null -> Text(glyph, fontSize = if (compact) 12.sp else 19.sp, maxLines = 1)
-            name in LocalCustomEmoji.current -> CustomEmoji(name)
-            else -> Icon(Icons.Rounded.EmojiEmotions, null)
-        }
+        if (name in LocalCustomEmoji.current) CustomEmoji(name)
+        else Icon(Icons.Rounded.EmojiEmotions, null)
     }
 }
 

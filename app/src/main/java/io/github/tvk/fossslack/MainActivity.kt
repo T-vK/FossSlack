@@ -43,15 +43,18 @@ class FossSlackApp : Application() {
             createAlerts = { store.alertTracker() },
             schedule = schedule,
             rememberRealTime = { store.realTime = it },
+            rememberActive = { store.keepActive = it },
             isFavorite = { account, id -> store.favorite(account, id) },
             rememberFavorite = { account, id, enabled -> store.setFavorite(account, id, enabled) },
+            loadFavoriteOrder = { account, ids -> store.favoriteOrder(account, ids) },
+            rememberFavoriteOrder = { account, ids -> store.setFavoriteOrder(account, ids) },
         )
     }
 
     override fun onCreate() {
         super.onCreate()
         runCatching { store.load() }.fold(
-            onSuccess = { controller.restore(it?.let(::client), store.alerts, store.realTime) },
+            onSuccess = { controller.restore(it?.let(::client), store.alerts, store.realTime, store.keepActive) },
             onFailure = {
                 controller.logout()
                 controller.error("Couldn’t open the saved workspace. Sign in again.")
@@ -82,14 +85,17 @@ class MainActivity : ComponentActivity(), Actions {
     private val controller get() = app.controller
     private var signingIn by mutableStateOf(false)
     private var requestLive = false
+    private var requestActive = false
     private var resumedSinceStart = false
     private val requestPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
-        if (allowed) startAlerts(requestLive) else controller.error("Allow notifications in Android settings to receive alerts.")
+        if (allowed) applyBackgroundRequest()
+        else controller.error("Allow notifications in Android settings to use Active mode or background alerts.")
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestLive = savedInstanceState?.getBoolean("requestLive") == true
+        requestActive = savedInstanceState?.getBoolean("requestActive") == true
         signingIn = savedInstanceState?.getBoolean("signIn") == true
         val appearance = ThemePreference(this)
         val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
@@ -135,6 +141,7 @@ class MainActivity : ComponentActivity(), Actions {
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("signIn", signingIn)
         outState.putBoolean("requestLive", requestLive)
+        outState.putBoolean("requestActive", requestActive)
         super.onSaveInstanceState(outState)
     }
 
@@ -165,7 +172,7 @@ class MainActivity : ComponentActivity(), Actions {
         super.onStart()
         resumedSinceStart = false
         controller.foreground(true)
-        if (controller.state.value.alerts) startAlerts()
+        if (controller.state.value.needsService) startListener()
     }
 
     override fun onResume() {
@@ -181,18 +188,30 @@ class MainActivity : ComponentActivity(), Actions {
         super.onStop()
     }
 
-    private fun startAlerts(live: Boolean = controller.state.value.realTime) {
-        if (getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() != true) {
-            controller.disableAlerts()
-            controller.error("Notifications are disabled for FossSlack in Android settings.")
+    private fun applyBackgroundRequest() {
+        if (!canShowListener()) {
+            controller.error("Allow FossSlack’s Background checks notification in Android settings.")
+            return
+        }
+        if (requestActive) {
+            controller.setPresence(Presence.ACTIVE, ::startListener)
+        } else {
+            controller.enableAlerts()
+            controller.realTime(requestLive)
+            startListener()
+        }
+    }
+
+    private fun startListener() {
+        if (!canShowListener()) {
+            controller.stopBackground()
+            controller.error("Allow FossSlack’s Background checks notification in Android settings.")
             return
         }
         try {
-            controller.enableAlerts()
-            controller.realTime(live)
             startForegroundService(Intent(this, AlertService::class.java))
         } catch (_: IllegalStateException) {
-            controller.disableAlerts()
+            controller.stopBackground()
             controller.error("Android couldn’t start the background listener. Try again with FossSlack open.")
         }
     }
@@ -202,16 +221,18 @@ class MainActivity : ComponentActivity(), Actions {
     }
 
     override fun toggleFavorite(room: Room) = controller.toggleFavorite(room)
+    override fun moveFavorite(roomId: String, beforeId: String?) = controller.moveFavorite(roomId, beforeId)
 
     override fun alerts(enabled: Boolean) {
         if (enabled) requestAlerts(live = false) else controller.disableAlerts()
     }
 
-    private fun requestAlerts(live: Boolean) {
+    private fun requestAlerts(live: Boolean, active: Boolean = false) {
         requestLive = live
+        requestActive = active
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else startAlerts(live)
+        } else applyBackgroundRequest()
     }
 
     override fun loadStatus() = controller.loadStatus()
@@ -229,6 +250,9 @@ class MainActivity : ComponentActivity(), Actions {
         controller.draft(text)
     }
     override fun send() = controller.send()
-    override fun setPresence(value: Presence) = controller.setPresence(value)
+    override fun setPresence(value: Presence) {
+        if (value == Presence.ACTIVE) requestAlerts(live = false, active = true)
+        else controller.setPresence(value)
+    }
     override fun dismissError() = controller.error(null)
 }

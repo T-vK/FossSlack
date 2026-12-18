@@ -47,9 +47,10 @@ class RealTimeJourneyTest {
         }
     }
 
-    @Test fun liveDeliveryInBackgroundWarnsOnlyAfterSustainedDisconnectAndRecovers() {
-        val controller = app.controller
-        check(controller.state.value.let { it.account == null && !it.checkingLogin && !it.alerts }) {
+    private val controller get() = app.controller
+
+    private fun withWorkspace(journey: (ActivityScenario<MainActivity>, FakeSocket, EmptyInbox) -> Unit) {
+        check(controller.state.value.let { it.account == null && !it.checkingLogin && !it.alerts && !it.keepActive }) {
             "Use a clean debug installation for the offline journey"
         }
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -57,66 +58,20 @@ class RealTimeJourneyTest {
         ) {
             instrumentation.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.POST_NOTIFICATIONS)
         }
+        val rpc = EmptyInbox()
         val socket = FakeSocket()
         try {
-            instrumentation.runOnMainSync { controller.restore(SlackClient(EmptyInbox(), socket)) }
+            instrumentation.runOnMainSync { controller.restore(SlackClient(rpc, socket)) }
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 await("the direct message room") {
                     controller.state.value.inbox?.rooms?.any { it.id == LIVE_DM } == true
                 }
-                scenario.onActivity {
-                    controller.enableAlerts()
-                    controller.realTime(true)
-                    app.startForegroundService(Intent(app, AlertService::class.java))
-                }
-                await("the foreground service") { service() != null && controller.state.value.realTime }
-                scenario.moveToState(Lifecycle.State.CREATED)
-                await("a background socket subscriber") {
-                    controller.state.value.connected && socket.events.subscriptionCount.value > 0
-                }
-                assertNull(message())
-                assertTrue(warnings().isEmpty())
-
-                // Neither the inbox nor history ever returns this message. Only the socket can deliver it.
-                assertTrue(socket.events.tryEmit(buildJsonObject {
-                    put("type", "message")
-                    put("channel", LIVE_DM)
-                    put("user", "U2")
-                    put("ts", "${System.currentTimeMillis() / 1000 + 1}.000001")
-                    put("text", "Ready for live review")
-                }))
-                await("the live DM alert", 5_000) { message() != null }
-                val dm = requireNotNull(message())
-                assertEquals("Sam", dm.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
-                assertEquals("Ready for live review", dm.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
-                assertEquals(Lifecycle.State.CREATED, scenario.state)
-
-                val lostAt = SystemClock.elapsedRealtime()
-                socket.connected.value = false
-                await("the disconnected state") { !controller.state.value.connected }
-                SystemClock.sleep(5_000)
-                assertTrue("A brief outage must not raise a warning", warnings().isEmpty())
-                await("the 30-second connection warning", 35_000) { warnings().isNotEmpty() }
-                assertTrue("The warning arrived early", SystemClock.elapsedRealtime() - lostAt >= 30_000)
-                assertEquals(1, warnings().size)
-                assertNotNull(service())
-                assertEquals(Lifecycle.State.CREATED, scenario.state)
-
-                socket.connected.value = true
-                await("the warning to clear") { controller.state.value.connected && warnings().isEmpty() }
-                requireNotNull(service()).actions.single().actionIntent.send()
-                await("Stop to disable live alerts and release the socket") {
-                    val state = controller.state.value
-                    !state.alerts && !state.realTime && !socket.connected.value && service() == null
-                }
-                assertTrue(warnings().isEmpty())
-                // Finish from the visible host, not the test runner’s empty activity.
-                scenario.moveToState(Lifecycle.State.RESUMED)
+                journey(scenario, socket, rpc)
             }
         } finally {
             instrumentation.runOnMainSync {
                 app.stopService(Intent(app, AlertService::class.java))
-                if (controller.state.value.alerts) controller.disableAlerts()
+                if (controller.state.value.needsService) controller.stopBackground()
                 controller.restore(null)
                 manager.cancel(LIVE_DM, ALERT_ID)
                 manager.cancel(CONNECTION_ALERT_ID)
@@ -124,9 +79,121 @@ class RealTimeJourneyTest {
         }
     }
 
+    @Test fun activeModeKeepsOnlyPresenceRunningUntilTheNotificationIsStopped() =
+        withWorkspace { scenario, socket, rpc ->
+            assertFalse(controller.state.value.alerts)
+            assertFalse(socket.keepingActive)
+            scenario.onActivity { it.setPresence(Presence.ACTIVE) }
+
+            await("Active mode and its ongoing notification") {
+                val notification = service() ?: return@await false
+                val title = notification.extras.getCharSequence(Notification.EXTRA_TITLE)
+                controller.state.value.keepActive && socket.keepingActive &&
+                    (notification.flags and Notification.FLAG_ONGOING_EVENT) != 0 &&
+                    title?.contains("Active", ignoreCase = true) == true
+            }
+            assertEquals("auto", rpc.lastPresence)
+            assertFalse(controller.state.value.alerts)
+            assertFalse(controller.state.value.realTime)
+
+            scenario.moveToState(Lifecycle.State.CREATED)
+            await("the background Active socket") {
+                val state = controller.state.value
+                state.keepActive && state.connected && socket.keepingActive && socket.connected.value &&
+                    socket.events.subscriptionCount.value > 0
+            }
+            assertNotNull(service())
+            assertNull(message())
+            // Confirm the event was consumed before checking that it made no notification.
+            val text = "Silent while keeping active"
+            socket.directMessage(text)
+            await("the silent DM preview") {
+                controller.state.value.inbox?.rooms?.any { it.id == LIVE_DM && it.preview == text } == true
+            }
+            assertFalse(controller.state.value.alerts)
+            assertNull(message())
+            assertTrue(warnings().isEmpty())
+            assertEquals(Lifecycle.State.CREATED, scenario.state)
+
+            val stop = requireNotNull(service()).actions.single()
+            assertEquals("Use Auto", stop.title.toString())
+            stop.actionIntent.send()
+            await("Use Auto to clear Active mode and release the background socket") {
+                val state = controller.state.value
+                !state.keepActive && !state.connected && !socket.keepingActive && !socket.connected.value &&
+                    socket.events.subscriptionCount.value == 0 && service() == null
+            }
+            assertFalse(controller.state.value.alerts)
+            assertFalse(controller.state.value.realTime)
+            assertTrue(warnings().isEmpty())
+            assertNull(message())
+            scenario.moveToState(Lifecycle.State.RESUMED)
+        }
+
+    @Test fun liveDeliveryInBackgroundWarnsOnlyAfterSustainedDisconnectAndRecovers() =
+        withWorkspace { scenario, socket, _ ->
+            scenario.onActivity {
+                controller.enableAlerts()
+                controller.realTime(true)
+                app.startForegroundService(Intent(app, AlertService::class.java))
+            }
+            await("the foreground service") { service() != null && controller.state.value.realTime }
+            scenario.moveToState(Lifecycle.State.CREATED)
+            await("a background socket subscriber") {
+                controller.state.value.connected && socket.events.subscriptionCount.value > 0
+            }
+            assertNull(message())
+            assertTrue(warnings().isEmpty())
+
+            // Neither the inbox nor history ever returns this message. Only the socket can deliver it.
+            socket.directMessage("Ready for live review")
+            await("the live DM alert", 5_000) { message() != null }
+            val dm = requireNotNull(message())
+            assertEquals("Sam", dm.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+            assertEquals("Ready for live review", dm.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+            assertEquals(Lifecycle.State.CREATED, scenario.state)
+
+            val lostAt = SystemClock.elapsedRealtime()
+            socket.connected.value = false
+            await("the disconnected state") { !controller.state.value.connected }
+            SystemClock.sleep(5_000)
+            assertTrue("A brief outage must not raise a warning", warnings().isEmpty())
+            await("the 30-second connection warning", 35_000) { warnings().isNotEmpty() }
+            assertTrue("The warning arrived early", SystemClock.elapsedRealtime() - lostAt >= 30_000)
+            assertEquals(1, warnings().size)
+            assertNotNull(service())
+            assertEquals(Lifecycle.State.CREATED, scenario.state)
+
+            socket.connected.value = true
+            await("the warning to clear") { controller.state.value.connected && warnings().isEmpty() }
+            requireNotNull(service()).actions.single().actionIntent.send()
+            await("Stop to disable live alerts and release the socket") {
+                val state = controller.state.value
+                !state.alerts && !state.realTime && !socket.connected.value && service() == null
+            }
+            assertTrue(warnings().isEmpty())
+            // Finish from the visible host, not the test runner’s empty activity.
+            scenario.moveToState(Lifecycle.State.RESUMED)
+        }
+
     private class FakeSocket : PresenceConnection {
         override val connected = MutableStateFlow(false)
         override val events = MutableSharedFlow<JsonObject>(extraBufferCapacity = 1)
+
+        @Volatile var keepingActive = false
+            private set
+
+        override fun keepActive(enabled: Boolean) { keepingActive = enabled }
+
+        fun directMessage(text: String) {
+            assertTrue(events.tryEmit(buildJsonObject {
+                put("type", "message")
+                put("channel", LIVE_DM)
+                put("user", "U2")
+                put("ts", "${System.currentTimeMillis() / 1000 + 1}.000001")
+                put("text", text)
+            }))
+        }
 
         override suspend fun connect(onConnected: () -> Unit) {
             try {
@@ -140,6 +207,9 @@ class RealTimeJourneyTest {
     }
 
     private class EmptyInbox : Rpc {
+        @Volatile var lastPresence: String? = null
+            private set
+
         override suspend fun call(method: String, args: Map<String, String>): JsonObject = buildJsonObject {
             put("ok", true)
             when (method) {
@@ -157,6 +227,7 @@ class RealTimeJourneyTest {
                 }
                 "client.counts" -> putJsonArray("ims") {}
                 "conversations.history" -> putJsonArray("messages") {}
+                "users.setPresence" -> lastPresence = args["presence"]
                 "users.getPresence" -> put("presence", "active")
                 "users.profile.get" -> putJsonObject("profile") {}
                 else -> error("Unexpected API call $method")

@@ -55,7 +55,10 @@ class JourneyTest {
         try {
             instrumentation.runOnMainSync { controller.restore(SlackClient(fixture)) }
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-                ui.onNodeWithText("Example Studio").assertIsDisplayed()
+                ui.onNodeWithTag("profile").assertIsDisplayed().performClick()
+                ui.onNodeWithText("Example Studio · Active").assertIsDisplayed()
+                ui.onNodeWithTag("dismiss-profile").performScrollTo().performClick()
+                ui.onNodeWithText("Example Studio", substring = true).assertDoesNotExist()
                 ui.onNodeWithTag("room-$DM").assertIsDisplayed()
                 ui.onNodeWithTag("new-dm").performClick()
                 ui.onNodeWithTag("contact-U2").performClick()
@@ -72,9 +75,10 @@ class JourneyTest {
                 ui.onNodeWithTag("back").performClick()
                 ui.onNodeWithTag("more").performClick()
                 ui.onNodeWithTag("account").performClick()
-                ui.onNodeWithTag("presence").performScrollTo().assertIsOff().performClick()
-                ui.onNodeWithTag("presence").assertIsOn().performClick()
-                ui.onNodeWithTag("presence").assertIsOff()
+                ui.onNodeWithTag("presence-auto").performScrollTo().assertIsSelected()
+                ui.onNodeWithTag("presence-active").assertIsNotSelected()
+                ui.onNodeWithTag("presence-away").performClick().assertIsSelected()
+                ui.onNodeWithTag("presence-auto").performClick().assertIsSelected()
                 ui.runOnIdle { assertEquals(listOf("away", "auto"), fixture.changes) }
 
                 ui.onNodeWithTag("alerts").performScrollTo().assertIsOff().performClick()

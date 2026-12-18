@@ -34,6 +34,14 @@ class NotificationsTest {
         assertEquals(NotificationManager.IMPORTANCE_LOW, manager.getNotificationChannel(notification.channelId).importance)
     }
 
+    @Test fun activeAndAlertsShareAnOngoingNotificationWithSeparateControls() {
+        val notification = listenerNotification(context, Screen(keepActive = true, alerts = true, connected = true))
+        assertTrue(notification.flags and Notification.FLAG_ONGOING_EVENT != 0)
+        assertEquals("Active mode is on", notification.extras.getCharSequence(Notification.EXTRA_TITLE))
+        assertEquals(listOf("Use Auto", "Stop all"), notification.actions.map { it.title.toString() })
+        assertNotEquals(notification.actions.first().actionIntent, notification.actions.last().actionIntent)
+    }
+
     @Test fun messagePreviewsArePrivateAndKeepIndependentDestinations() {
         if (Build.VERSION.SDK_INT >= 33 &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED

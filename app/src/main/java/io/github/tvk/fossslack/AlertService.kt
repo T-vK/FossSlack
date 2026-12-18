@@ -33,10 +33,17 @@ internal const val CONNECTION_ALERT_ID = 3
 private const val CONNECTION_CHANNEL = "connection"
 private const val FLAGS = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
 
-/** Keep notification checks alive only while the user has enabled them. */
+internal fun Context.canShowListener(): Boolean {
+    val manager = getSystemService(NotificationManager::class.java) ?: return false
+    return manager.areNotificationsEnabled() &&
+        manager.getNotificationChannel(SERVICE_CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
+}
+
+/** Share one ongoing notification for Active mode and optional message alerts. */
 class AlertService : Service() {
     companion object {
         const val STOP = "io.github.tvk.fossslack.STOP_ALERTS"
+        const val AUTO = "io.github.tvk.fossslack.USE_AUTO"
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -48,17 +55,18 @@ class AlertService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        startForeground(SERVICE_ID, listenerNotification(this))
+        startForeground(SERVICE_ID, listenerNotification(this, controller.state.value))
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == STOP) {
-            controller.disableAlerts()
+            controller.stopBackground()
             stopSelf()
             return START_NOT_STICKY
         }
+        if (intent?.action == AUTO) controller.stopActive()
         val state = controller.state.value
-        if (!state.alerts && !state.checkingLogin) {
+        if (!state.needsService && !state.checkingLogin) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -66,24 +74,28 @@ class AlertService : Service() {
             registered = true
             controller.serviceRunning(true)
             scope.launch {
-                controller.state.map { it.alerts && it.realTime }.distinctUntilChanged().collectLatest { live ->
+                controller.state.map { it.liveInBackground }.distinctUntilChanged().collectLatest { live ->
                     if (live) keepListening()
                 }
             }
             scope.launch {
-                controller.state.map { it.listenMode() }.distinctUntilChanged().collectLatest { mode ->
+                controller.state.distinctUntilChangedBy { it.listenerState() }.collect { state ->
+                    if (state.needsService) manager.notify(SERVICE_ID, listenerNotification(this@AlertService, state))
+                }
+            }
+            scope.launch {
+                controller.state.map { it.realTime && it.alerts && !it.connected }.distinctUntilChanged().collectLatest { lost ->
                     manager.cancel(CONNECTION_ALERT_ID)
-                    if (mode == ListenMode.OFF) return@collectLatest
-                    manager.notify(SERVICE_ID, listenerNotification(this@AlertService, mode))
-                    if (mode == ListenMode.CONNECTING) {
+                    if (lost) {
                         delay(30_000)
-                        if (controller.state.value.listenMode() == mode) warnDisconnected(this@AlertService)
+                        val current = controller.state.value
+                        if (current.realTime && current.alerts && !current.connected) warnDisconnected(this@AlertService)
                     }
                 }
             }
             scope.launch {
                 // A sticky restart can precede restoration of the signed-in workspace.
-                controller.state.first { !it.checkingLogin && !it.alerts }
+                controller.state.first { !it.checkingLogin && !it.needsService }
                 stopSelf()
             }
         }
@@ -144,42 +156,52 @@ private fun openApp(context: Context, room: String? = null, thread: String? = nu
     return PendingIntent.getActivity(context, 0, open, FLAGS)
 }
 
-internal enum class ListenMode { OFF, POLLING, CONNECTING, LIVE }
+private data class ListenerState(val alerts: Boolean, val live: Boolean, val active: Boolean, val connected: Boolean)
+private fun Screen.listenerState() = ListenerState(alerts, realTime, keepActive, liveInBackground && connected)
 
-internal fun Screen.listenMode() = when {
-    !alerts -> ListenMode.OFF
-    !realTime -> ListenMode.POLLING
-    connected -> ListenMode.LIVE
-    else -> ListenMode.CONNECTING
-}
-
-internal fun listenerNotification(context: Context, mode: ListenMode = ListenMode.POLLING): Notification {
+internal fun listenerNotification(context: Context, state: Screen = Screen(alerts = true)): Notification {
     val manager = requireNotNull(context.getSystemService(NotificationManager::class.java))
     manager.createNotificationChannel(
         NotificationChannel(SERVICE_CHANNEL, "Background checks", NotificationManager.IMPORTANCE_LOW)
             .apply { setShowBadge(false) }
     )
     val stop = Intent(context, AlertService::class.java).setAction(AlertService.STOP)
+    val auto = Intent(context, AlertService::class.java).setAction(AlertService.AUTO)
+    val message = when {
+        state.keepActive -> {
+            val link = if (state.connected) "Connected to Slack" else "Reconnecting to Slack…"
+            when {
+                state.realTime -> "$link · Real-time alerts"
+                state.alerts -> "$link · Background alerts"
+                else -> link
+            }
+        }
+        state.realTime && state.connected -> "Connected to Slack · Real-time alerts"
+        state.realTime -> "Connecting to Slack · Checking for missed messages"
+        else -> "Checking for direct messages and mentions"
+    }
     return Notification.Builder(context, SERVICE_CHANNEL)
         .setSmallIcon(R.drawable.ic_alert)
         .setCategory(Notification.CATEGORY_SERVICE)
-        .setContentTitle("FossSlack alerts are on")
-        .setContentText(when (mode) {
-            ListenMode.LIVE -> "Connected to Slack · Real-time alerts"
-            ListenMode.CONNECTING -> "Connecting to Slack · Checking for missed messages"
-            else -> "Checking for direct messages and mentions"
-        })
+        .setContentTitle(if (state.keepActive) "Active mode is on" else "FossSlack alerts are on")
+        .setContentText(message)
         .setContentIntent(openApp(context))
         .setShowWhen(false)
         .setOnlyAlertOnce(true)
         .setOngoing(true)
-        .addAction(
-            Notification.Action.Builder(
-                Icon.createWithResource(context, android.R.drawable.ic_menu_close_clear_cancel),
-                "Stop", PendingIntent.getService(context, 0, stop, FLAGS),
-            ).build()
-        )
         .apply {
+            if (state.keepActive) addAction(
+                Notification.Action.Builder(
+                    Icon.createWithResource(context, android.R.drawable.ic_menu_revert),
+                    "Use Auto", PendingIntent.getService(context, 1, auto, FLAGS),
+                ).build()
+            )
+            if (state.alerts) addAction(
+                Notification.Action.Builder(
+                    Icon.createWithResource(context, android.R.drawable.ic_menu_close_clear_cancel),
+                    if (state.keepActive) "Stop all" else "Stop", PendingIntent.getService(context, 0, stop, FLAGS),
+                ).build()
+            )
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
             }
@@ -245,8 +267,11 @@ class RestoreAlerts : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
         val state = (context.applicationContext as FossSlackApp).controller.state.value
-        if (!state.alerts || !state.realTime) return
-        if (context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() != true) return
+        if (!state.liveInBackground) return
+        if (!context.canShowListener()) {
+            (context.applicationContext as FossSlackApp).controller.stopBackground()
+            return
+        }
         try {
             context.startForegroundService(Intent(context, AlertService::class.java))
         } catch (_: IllegalStateException) {

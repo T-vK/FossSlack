@@ -13,6 +13,26 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class SessionTest {
+    @Test fun favoriteOrderIsPrivatePerMemberAndWorkspaceAndSurvivesReopening() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = SessionStore(context)
+        val account = Account("Example", "TEXAMPLE", "Member", "UTESTMEMBER")
+        val ids = listOf("DTESTPRIVATE", "CTESTPROJECT", "DTESTNOTES")
+        try {
+            store.setFavoriteOrder(account, ids)
+            val reopened = SessionStore(context)
+            assertEquals(ids, reopened.favoriteOrder(account, ids.reversed().toSet()))
+            assertEquals(ids.drop(1), reopened.favoriteOrder(account, ids.drop(1).toSet()))
+            assertTrue(reopened.favoriteOrder(account.copy(userId = "UOTHER"), ids.toSet()).isEmpty())
+            assertTrue(reopened.favoriteOrder(account.copy(teamId = "TOTHER"), ids.toSet()).isEmpty())
+            val prefs = context.getSharedPreferences("private", Context.MODE_PRIVATE).all.toString()
+            for (id in ids + account.teamId + account.userId) assertFalse(prefs.contains(id))
+        } finally {
+            store.setFavoriteOrder(account, emptyList())
+        }
+        assertTrue(store.favoriteOrder(account, ids.toSet()).isEmpty())
+    }
+
     @Test fun scheduledStatusSurvivesReopeningWithoutPlaintextOrJobExtrasAndCanBeCancelled() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val prefs = context.getSharedPreferences("private", Context.MODE_PRIVATE)
@@ -71,6 +91,13 @@ class SessionTest {
         val example = Session("xoxc-testfixture", "TTEST", "d=fakesession")
         try {
             store.save(example)
+            store.alerts = true
+            store.keepActive = true
+            assertTrue(SessionStore(context).keepActive)
+            store.alerts = false
+            assertTrue(SessionStore(context).keepActive)
+            store.save(example)
+            assertFalse(SessionStore(context).keepActive)
             store.alerts = true
             val stored = requireNotNull(prefs.getString("workspace", null))
             assertFalse(stored.contains("testfixture"))

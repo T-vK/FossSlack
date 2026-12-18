@@ -188,7 +188,9 @@ internal fun Bar(title: String, back: () -> Unit, refresh: (() -> Unit)? = null,
 }
 
 @Composable
-internal fun Avatar(name: String, modifier: Modifier = Modifier, url: String? = null) {
+internal fun Avatar(
+    name: String, modifier: Modifier = Modifier, url: String? = null, showInitials: Boolean = true,
+) {
     val palette = MaterialTheme.colorScheme
     val pictures = LocalPictures.current
     var bitmap by remember(pictures, url) { mutableStateOf<Bitmap?>(null) }
@@ -204,7 +206,7 @@ internal fun Avatar(name: String, modifier: Modifier = Modifier, url: String? = 
         val photo = bitmap
         if (photo != null) {
             Image(photo.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        } else {
+        } else if (showInitials) {
             val initials = remember(name) {
                 val parts = name.trim().ifEmpty { "?" }.split(Regex("\\s+"))
                 listOfNotNull(parts.first(), parts.last().takeIf { parts.size > 1 })

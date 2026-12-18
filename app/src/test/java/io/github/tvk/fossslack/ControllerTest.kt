@@ -23,6 +23,9 @@ private fun row(ts: String, mine: Boolean = false, mention: Boolean = false) =
 private class FakePresence : PresenceConnection {
     override val changes = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 8)
     override val connected = MutableStateFlow(false)
+    override val selfPresence = MutableStateFlow<Boolean?>(null)
+    var observedUser: String? = null
+    override fun observeSelf(userId: String) { observedUser = userId }
     override val events = MutableSharedFlow<JsonObject>(extraBufferCapacity = 8)
     var visible = true
     var networks = 0
@@ -31,6 +34,8 @@ private class FakePresence : PresenceConnection {
     val hellos = mutableListOf<() -> Unit>()
     var stops = 0
     var interactions = 0
+    var activeEnabled = false
+    override fun keepActive(enabled: Boolean) { activeEnabled = enabled }
     var focusReports = 0
     override fun reportFocus() { focusReports++ }
     var disconnect = false
@@ -88,9 +93,11 @@ private class FakeSlack(val userId: String = "U1") : Slack {
 
     override suspend fun account(): Account {
         accountGate?.await()
+        accountFailure?.let { throw it }
         return Account("Field", "T1", "Me", userId)
     }
 
+    var accountFailure: SlackError? = null
     var forcedPresenceReads = 0
     override suspend fun inbox(forcePresence: Boolean): Inbox {
         if (forcePresence) forcedPresenceReads++
@@ -156,7 +163,9 @@ class ControllerTest {
         val alertPrefs = mutableListOf<Boolean>()
         val dismissed = mutableListOf<String>()
         val saved = mutableSetOf<Pair<String, String>>()
+        val savedOrder = mutableMapOf<String, List<String>>()
         var liveSetting = false
+        var activeSetting = false
         var clears = 0
         val app = Controller(
             scope = scope.backgroundScope,
@@ -165,8 +174,11 @@ class ControllerTest {
             rememberAlerts = alertPrefs::add,
             clearAlert = dismissed::add,
             rememberRealTime = { liveSetting = it },
+            rememberActive = { activeSetting = it },
             isFavorite = { a, id -> a.userId to id in saved },
             rememberFavorite = { a, id, add -> if (add) saved.add(a.userId to id) else saved.remove(a.userId to id) },
+            loadFavoriteOrder = { a, ids -> savedOrder[a.userId].orEmpty().filter { it in ids } },
+            rememberFavoriteOrder = { a, order -> savedOrder[a.userId] = order },
             clock = { 100_000L + scope.testScheduler.currentTime },
         )
         val screen get() = app.state.value
@@ -269,6 +281,40 @@ class ControllerTest {
         f.app.toggleFavorite(dm)
         assertTrue(f.screen.favorites.isEmpty())
         assertTrue(f.saved.isEmpty())
+    }
+
+    @Test fun manualOrderSurvivesNewMessagesAndAccountSwitchesAndAppendsNewFavorites() = runTest {
+        val f = Fixture(this)
+        val third = dm.copy(id = "D3", latest = "300")
+        f.slack.rooms = listOf(channel.copy(latest = "100"), dm.copy(latest = "200"), third)
+        f.start()
+        runCurrent()
+        f.app.toggleFavorite(channel)
+        f.app.toggleFavorite(dm)
+        assertEquals(listOf("D1", "C1"), f.screen.orderedFavorites())
+        f.app.moveFavorite("D3", "D1")
+        f.app.moveFavorite("D1", "missing")
+        f.app.moveFavorite("D1", "D1")
+        assertTrue(f.savedOrder.isEmpty())
+        f.app.moveFavorite("C1", "D1")
+        f.app.toggleFavorite(third)
+        val wanted = listOf("C1", "D1", "D3")
+        assertEquals(wanted, f.screen.orderedFavorites())
+        f.slack.rooms = listOf(third, dm.copy(latest = "400"), channel.copy(latest = "100"))
+        f.app.refresh()
+        runCurrent()
+        assertEquals(wanted, f.screen.orderedFavorites())
+        f.app.restore(FakeSlack("U9"))
+        runCurrent()
+        assertTrue(f.screen.orderedFavorites().isEmpty())
+        f.app.restore(f.slack)
+        runCurrent()
+        assertEquals(wanted, f.screen.orderedFavorites())
+        f.app.moveFavorite("C1", null)
+        assertEquals(listOf("D1", "D3", "C1"), f.screen.orderedFavorites())
+        f.app.toggleFavorite(dm)
+        f.app.toggleFavorite(dm)
+        assertEquals(listOf("D3", "C1", "D1"), f.savedOrder["U1"])
     }
 
     @Test fun liveModeKeepsOneSocketWhenHiddenAndDeduplicatesAlertsAcrossTransports() = runTest {
@@ -624,6 +670,130 @@ class ControllerTest {
         runCurrent()
         assertEquals(listOf("2.0"), f.screen.messages.map { it.id })
         assertEquals(listOf(channel.id to "2.0"), f.slack.marks)
+    }
+
+    @Test fun offlineSessionStartupRetriesWithoutOfferingToSignInAgain() = runTest {
+        val f = Fixture(this)
+        f.slack.accountFailure = SlackError("offline")
+        f.start()
+        runCurrent()
+        assertTrue(f.screen.checkingLogin)
+        assertNotNull(f.screen.error)
+        f.slack.accountFailure = null
+        tick(15_000)
+        assertNotNull(f.screen.account)
+        assertFalse(f.screen.checkingLogin)
+        assertNull(f.screen.error)
+    }
+
+    @Test fun liveSelfEventsDriveTheDotWithManualAwayAndDisconnectedFallback() = runTest {
+        val f = Fixture(this)
+        val socket = FakePresence()
+        f.slack.connection = socket
+        f.slack.serverActive = false
+        f.start()
+        runCurrent()
+        assertEquals("U1", socket.observedUser)
+        socket.connected.value = true
+        runCurrent()
+        assertEquals(false, f.screen.available)
+        socket.selfPresence.value = true
+        runCurrent()
+        assertEquals(true, f.screen.available)
+        f.app.refresh()
+        runCurrent()
+        assertEquals(true, f.screen.available)
+        socket.selfPresence.value = false
+        runCurrent()
+        assertEquals(false, f.screen.available)
+        socket.selfPresence.value = true
+        socket.connected.value = false
+        runCurrent()
+        assertEquals(false, f.screen.available)
+        socket.connected.value = true
+        f.app.setPresence(Presence.AWAY)
+        runCurrent()
+        assertEquals(false, f.screen.available)
+        f.app.foreground(false)
+        runCurrent()
+        assertNull(f.screen.livePresence)
+        assertFalse(f.screen.connected)
+    }
+
+    @Test fun activeIsLocalAndAutoKeepsTheOriginalAlertSettings() = runTest {
+        val f = Fixture(this)
+        val socket = FakePresence()
+        f.slack.connection = socket
+        f.slack.serverActive = false
+        f.start(alerts = true)
+        f.app.serviceRunning(true)
+        runCurrent()
+        f.app.setPresence(Presence.ACTIVE)
+        runCurrent()
+        assertEquals(listOf(Presence.AUTO), f.slack.modes)
+        assertTrue(f.screen.keepActive && socket.activeEnabled && f.activeSetting)
+        assertFalse(f.screen.inbox!!.active)
+        f.app.foreground(false)
+        runCurrent()
+        assertTrue(socket.activeEnabled)
+        assertFalse(f.screen.realTime)
+        f.app.stopActive()
+        runCurrent()
+        assertFalse(f.screen.keepActive || socket.activeEnabled || f.activeSetting)
+        assertTrue(f.screen.alerts)
+        assertEquals(1, socket.stops)
+        f.app.foreground(true)
+        f.app.setPresence(Presence.ACTIVE)
+        runCurrent()
+        f.app.setPresence(Presence.AWAY)
+        assertFalse(socket.activeEnabled)
+        runCurrent()
+        assertEquals(Presence.AWAY, f.screen.inbox!!.presence)
+        assertFalse(f.screen.keepActive)
+        assertTrue(f.screen.alerts)
+    }
+
+    @Test fun connectedActiveModeRechecksAutomaticAwayInTheBackgroundUntilConfirmed() = runTest {
+        val f = Fixture(this)
+        val socket = FakePresence()
+        f.slack.connection = socket
+        f.start()
+        runCurrent()
+        f.app.setPresence(Presence.ACTIVE)
+        runCurrent()
+        f.app.serviceRunning(true)
+        f.app.foreground(false)
+        socket.connected.value = true
+        runCurrent()
+        f.slack.serverActive = false
+        socket.hellos.single().invoke()
+        runCurrent()
+        assertFalse(f.screen.inbox!!.active)
+        val reads = f.slack.presenceReads
+        tick(2_000)
+        f.slack.serverActive = true
+        tick(4_000)
+        assertTrue(f.screen.inbox!!.active)
+        assertEquals(reads + 2, f.slack.presenceReads)
+        socket.hellos.single().invoke()
+        tick(6_000)
+        assertEquals(reads + 3, f.slack.presenceReads)
+    }
+
+    @Test fun restoredActiveModeYieldsToManualAwayOnAnotherClient() = runTest {
+        val f = Fixture(this)
+        val socket = FakePresence()
+        f.slack.connection = socket
+        f.app.restore(f.slack, keepActive = true)
+        f.app.serviceRunning(true)
+        runCurrent()
+        assertTrue(f.screen.keepActive && socket.activeEnabled)
+        assertFalse(f.screen.alerts)
+        f.slack.mode = Presence.AWAY
+        socket.hellos.single().invoke()
+        runCurrent()
+        assertFalse(f.screen.keepActive || socket.activeEnabled || f.screen.needsService)
+        assertTrue(f.slack.modes.isEmpty())
     }
 
     @Test fun presenceWritesRefreshAndShowTheActualServerState() = runTest {

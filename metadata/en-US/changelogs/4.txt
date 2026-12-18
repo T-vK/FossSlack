@@ -1,3 +1,4 @@
-• Keep automatic availability up to date while reading, typing or searching. Focus checks stop when you leave the app or lock your phone.
-• Recover recent activity after a reconnect and check availability again when switching back from manual Away.
-• Pull down to refresh Slack’s availability result. The app shows a neutral indicator while waiting for the first result.
+• Drag handles in Favorites to set a custom order. New messages leave it in place.
+• Search has more room. Your status emoji is centered on your picture. Tap it to see the workspace, status text and availability.
+• Choose Active, Away or Auto. Active sends periodic activity to Slack, even in the background, and uses more battery. Switch back to Auto from the ongoing notification.
+• Availability refreshes after activity and reconnects. Pull down for a fresh check.

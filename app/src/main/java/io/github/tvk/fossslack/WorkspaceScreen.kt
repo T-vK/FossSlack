@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -62,38 +64,14 @@ internal fun Workspace(
             Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 9.dp, bottom = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                (if (collapsed) Modifier else Modifier.weight(1.15f)).clip(RoundedCornerShape(16.dp))
-                    .testTag("profile").clickable(onClickLabel = "Profile and availability") {
+            Box(
+                Modifier.clip(RoundedCornerShape(8.dp)).testTag("profile")
+                    .clickable(onClickLabel = "Profile and availability") {
                         focus.clearFocus()
                         profile = true
-                    }.padding(vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically,
+                    },
             ) {
-                ProfileAvatar(account, state)
-                if (!collapsed) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            account.team, fontWeight = FontWeight.Bold,
-                            style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            val emoji = state.status?.emoji.orEmpty()
-                            if (emoji.isNotBlank()) {
-                                StatusEmoji(emoji, compact = true)
-                            } else if (state.scheduled != null) {
-                                Icon(Icons.Rounded.Schedule, "Status scheduled", Modifier.size(15.dp), tint = colors.primary)
-                            }
-                            Text(
-                                statusLabel(state), color = colors.primary,
-                                style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
+                ProfileAvatar(account, state, showStatus = true)
             }
             Spacer(Modifier.width(10.dp))
             SearchBox(
@@ -156,12 +134,65 @@ private fun availability(active: Boolean?) = when (active) {
     null -> "Checking availability"
 }
 
+// Slack reports actual availability separately from the mode selected on this device.
+private val Screen.presenceMode get() = if (keepActive) Presence.ACTIVE else inbox?.presence
+
 @Composable
-private fun ProfileAvatar(account: Account, state: Screen) {
+private fun AvailabilityPicker(selected: Presence, tag: String, select: (Presence) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val active = state.inbox?.active
-    Box(Modifier.size(50.dp)) {
-        Avatar(account.user, Modifier.size(44.dp).align(Alignment.Center), state.inbox?.avatarUrl)
+    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Availability", style = MaterialTheme.typography.titleMedium)
+        Row(
+            Modifier.fillMaxWidth().testTag(tag).selectableGroup()
+                .background(colors.surfaceVariant, RoundedCornerShape(15.dp)).padding(4.dp),
+        ) {
+            for (mode in listOf(Presence.ACTIVE, Presence.AWAY, Presence.AUTO)) {
+                val chosen = mode == selected
+                val label = when (mode) {
+                    Presence.ACTIVE -> "Active"
+                    Presence.AWAY -> "Away"
+                    Presence.AUTO -> "Auto"
+                }
+                Box(
+                    Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                        .background(if (chosen) colors.primary else colors.surfaceVariant)
+                        .testTag("$tag-${mode.name.lowercase()}")
+                        .selectable(chosen, role = Role.RadioButton, onClick = { if (!chosen) select(mode) })
+                        .heightIn(min = 48.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        label, style = MaterialTheme.typography.labelLarge,
+                        color = if (chosen) colors.onPrimary else colors.onSurfaceVariant,
+                        fontWeight = if (chosen) FontWeight.Bold else FontWeight.Medium,
+                    )
+                }
+            }
+        }
+        Text(
+            "Auto lets Slack set your availability. Active sends periodic activity even in the background. " +
+                "It requires a persistent notification and can use more battery. Slack controls the availability dot.",
+            color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
+        )
+    }
+}
+
+@Composable
+private fun ProfileAvatar(account: Account, state: Screen, showStatus: Boolean = false) {
+    val colors = MaterialTheme.colorScheme
+    val active = state.available
+    val emoji = state.status?.emoji.orEmpty().takeIf { showStatus && it.isNotBlank() }
+    Box(Modifier.size(50.dp), contentAlignment = Alignment.Center) {
+        Avatar(
+            account.user, Modifier.size(44.dp).testTag("profile-photo"), state.inbox?.avatarUrl,
+            showInitials = emoji == null,
+        )
+        if (emoji != null) {
+            Box(
+                Modifier.size(28.dp).background(colors.surface, CircleShape).testTag("profile-status"),
+                contentAlignment = Alignment.Center,
+            ) { StatusEmoji(emoji, onAvatar = true) }
+        }
         Box(
             Modifier.align(Alignment.BottomEnd).size(16.dp).background(colors.surface, CircleShape)
                 .padding(2.dp).background(
@@ -198,7 +229,7 @@ private fun ProfileMenu(
                 Column(Modifier.weight(1f)) {
                     Text(account.user, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                     Text(
-                        "${account.team} · ${availability(state.inbox?.active)}",
+                        "${account.team} · ${availability(state.available)}",
                         color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
                     )
                 }
@@ -232,15 +263,11 @@ private fun ProfileMenu(
                 }
                 Icon(Icons.Rounded.ChevronRight, null, tint = colors.primary)
             }
-            state.inbox?.let { inbox ->
+            state.presenceMode?.let { mode ->
                 HorizontalDivider(Modifier.padding(horizontal = 12.dp))
-                Setting(
-                    "Set yourself away",
-                    "Turn off to let Slack set your availability automatically.",
-                    inbox.presence == Presence.AWAY, "profile-presence",
-                ) {
+                AvailabilityPicker(mode, "profile-presence") {
                     actions.userInteraction()
-                    actions.setPresence(if (it) Presence.AWAY else Presence.AUTO)
+                    actions.setPresence(it)
                 }
             }
             Spacer(Modifier.height(16.dp))
@@ -376,12 +403,8 @@ internal fun Preferences(
             ThemePicker(appearance)
             Surface(shape = RoundedCornerShape(20.dp)) {
                 Column {
-                    state.inbox?.let { inbox ->
-                        Setting(
-                            "Set yourself away",
-                            "Turn off to let Slack set your availability automatically.",
-                            inbox.presence == Presence.AWAY, "presence",
-                        ) { actions.setPresence(if (it) Presence.AWAY else Presence.AUTO) }
+                    state.presenceMode?.let { mode ->
+                        AvailabilityPicker(mode, "presence", actions::setPresence)
                         HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                     }
                     Setting(

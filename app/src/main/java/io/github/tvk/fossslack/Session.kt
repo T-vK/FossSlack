@@ -31,6 +31,10 @@ internal class SessionStore(context: Context) {
         get() = prefs.getBoolean("realTime", false)
         set(value) { prefs.edit().putBoolean("realTime", value).apply() }
 
+    var keepActive: Boolean
+        get() = prefs.getBoolean("keepActive", false)
+        set(value) { prefs.edit().putBoolean("keepActive", value).apply() }
+
     // Hash favorites by workspace and member so another login cannot inherit them.
     private fun favoriteKey(account: Account, room: String): String {
         val digest = java.security.MessageDigest.getInstance("SHA-256")
@@ -43,6 +47,23 @@ internal class SessionStore(context: Context) {
     fun setFavorite(account: Account, room: String, enabled: Boolean) {
         val key = favoriteKey(account, room)
         if (enabled) prefs.edit().putBoolean(key, true).apply() else prefs.edit().remove(key).apply()
+    }
+
+    // Keep an ordered list of the same hashed keys, never Slack names or IDs.
+    private fun orderKey(account: Account) = "order." + favoriteKey(account, "")
+
+    fun favoriteOrder(account: Account, favorites: Set<String>): List<String> {
+        val saved = prefs.getString(orderKey(account), null) ?: return emptyList()
+        val rooms = favorites.associateBy { favoriteKey(account, it) }
+        return saved.split(',').mapNotNull(rooms::get).distinct()
+    }
+
+    fun setFavoriteOrder(account: Account, ids: List<String>) {
+        val key = orderKey(account)
+        val edit = prefs.edit()
+        if (ids.isEmpty()) edit.remove(key)
+        else edit.putString(key, ids.joinToString(",") { favoriteKey(account, it) })
+        edit.apply()
     }
 
     var alerts: Boolean
@@ -80,7 +101,8 @@ internal class SessionStore(context: Context) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key)
         val data = cipher.iv + cipher.doFinal((session.teamId + "\n" + session.token + "\n" + session.workspaceCookie).toByteArray())
-        check(prefs.edit().remove("scheduled").putString("workspace", Base64.encodeToString(data, Base64.NO_WRAP)).commit())
+        check(prefs.edit().remove("scheduled").remove("keepActive")
+            .putString("workspace", Base64.encodeToString(data, Base64.NO_WRAP)).commit())
     }
 
     fun load(): Session? {

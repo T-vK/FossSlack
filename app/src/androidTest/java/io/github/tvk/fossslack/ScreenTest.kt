@@ -8,8 +8,14 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -33,8 +39,10 @@ class ScreenTest {
     )
     private var screen by mutableStateOf(workspace)
     private var refreshes = 0
+    private val favoriteMoves = mutableListOf<Pair<String, String?>>()
     private var interactions = 0
     private var statusLoads = 0
+    private val presenceChoices = mutableListOf<Presence>()
     private var delayStatusSave = false
     private val recipients = mutableListOf<Contact>()
     private var sent = mutableListOf<String>()
@@ -62,6 +70,13 @@ class ScreenTest {
             val ids = screen.favorites
             screen = screen.copy(favorites = if (room.id in ids) ids - room.id else ids + room.id)
         }
+        override fun moveFavorite(roomId: String, beforeId: String?) {
+            favoriteMoves.add(roomId to beforeId)
+            val order = screen.orderedFavorites().toMutableList()
+            check(order.remove(roomId))
+            order.add(if (beforeId == null) order.size else order.indexOf(beforeId), roomId)
+            screen = screen.copy(favoriteOrder = order)
+        }
         override fun loadStatus() { statusLoads++ }
         override fun saveStatus(status: ProfileStatus, startsAt: Long) {
             screen = when {
@@ -77,7 +92,16 @@ class ScreenTest {
             screen = screen.copy(sending = true)
         }
         override fun setPresence(value: Presence) {
-            screen = screen.copy(inbox = screen.inbox!!.copy(presence = value, active = value == Presence.AUTO))
+            presenceChoices.add(value)
+            val inbox = requireNotNull(screen.inbox)
+            screen = screen.copy(
+                keepActive = value == Presence.ACTIVE,
+                inbox = when (value) {
+                    Presence.ACTIVE -> inbox.copy(presence = Presence.AUTO)
+                    Presence.AWAY -> inbox.copy(presence = Presence.AWAY, active = false)
+                    Presence.AUTO -> inbox.copy(presence = Presence.AUTO, active = true)
+                },
+            )
         }
         override fun alerts(enabled: Boolean) { screen = screen.copy(alerts = enabled) }
         override fun realTime(enabled: Boolean) {
@@ -96,17 +120,18 @@ class ScreenTest {
     }
 
     private fun openStatus(expected: String? = null) {
-        val profile = ui.onNodeWithTag("profile")
-        if (expected != null) profile.assertTextContains(expected)
-        profile.performClick()
-        ui.onNodeWithTag("edit-status").performScrollTo().performClick()
+        ui.onNodeWithTag("profile").performClick()
+        val edit = ui.onNodeWithTag("edit-status").performScrollTo()
+        if (expected != null) edit.assertTextContains(expected)
+        edit.performClick()
     }
 
     @Test fun loginSearchAndFilterByUnread() {
         show(Screen(checkingLogin = false))
         ui.onNodeWithTag("login").performClick()
         ui.runOnIdle { assertEquals(workspace, screen) }
-        ui.onNodeWithText("Example").assertIsDisplayed()
+        ui.onNodeWithTag("profile").assertIsDisplayed()
+        ui.onNodeWithText("Example").assertDoesNotExist()
         ui.onNodeWithTag("more").performClick()
         ui.onNodeWithTag("refresh").performClick()
         ui.runOnIdle { assertEquals(1, refreshes) }
@@ -158,6 +183,111 @@ class ScreenTest {
         ui.onNodeWithTag("room-C21").assertIsDisplayed()
     }
 
+    private fun showFavorites() {
+        val rooms = listOf(
+            dm.copy(latest = "1.0"), channel.copy(latest = "3.0"), Room("C3", "news", false, latest = "2.0"),
+        )
+        show(workspace.copy(
+            inbox = workspace.inbox!!.copy(rooms = rooms),
+            favorites = rooms.map { it.id }.toSet(), favoriteOrder = listOf("D1"),
+        ))
+    }
+
+    private fun assertRoomOrder(vararg ids: String) {
+        val positions = ids.map {
+            ui.onNodeWithTag("room-$it").assertIsDisplayed().fetchSemanticsNode().boundsInRoot.center.y
+        }
+        assertTrue("Unexpected order of ${ids.toList()} at $positions", positions.zipWithNext().all { it.first < it.second })
+    }
+
+    @Test fun dragHandleReordersOnlyFavoritesAndNewMessagesRespectTheSavedOrder() {
+        showFavorites()
+        assertRoomOrder("C2", "C3", "D1")
+        ui.onNodeWithTag("reorder-D1").assertDoesNotExist()
+        ui.onNodeWithTag("favorites").performClick()
+        assertRoomOrder("D1", "C2", "C3")
+        val handle = ui.onNodeWithTag("reorder-D1")
+        val distance = ui.onNodeWithTag("reorder-C3").fetchSemanticsNode().boundsInRoot.center.y -
+            handle.fetchSemanticsNode().boundsInRoot.center.y
+        handle.performTouchInput { click() }
+        handle.performTouchInput {
+            down(center)
+            moveTo(center + Offset(0f, distance))
+            cancel()
+        }
+        ui.runOnIdle {
+            assertTrue(favoriteMoves.isEmpty())
+            assertEquals(null, screen.room)
+        }
+        handle.performTouchInput { swipe(center, center + Offset(0f, distance)) }
+        assertRoomOrder("C2", "C3", "D1")
+        ui.runOnIdle {
+            assertEquals(listOf("D1" to null), favoriteMoves)
+            assertEquals(0, refreshes)
+            assertEquals(null, screen.room)
+            val inbox = screen.inbox!!
+            screen = screen.copy(inbox = inbox.copy(rooms = inbox.rooms.map {
+                if (it.id == "D1") it.copy(latest = "4.0", preview = "New message") else it
+            }))
+        }
+        assertRoomOrder("C2", "C3", "D1")
+        ui.onNodeWithTag("home").performClick()
+        assertRoomOrder("D1", "C2", "C3")
+        ui.onNodeWithTag("favorites").performClick()
+        assertRoomOrder("C2", "C3", "D1")
+        ui.onNodeWithTag("search").performTextReplacement("sam")
+        ui.onNodeWithTag("reorder-D1").assertDoesNotExist()
+        ui.onNodeWithText("Clear search to reorder favorites.").assertIsDisplayed()
+    }
+
+    @Test fun favoriteAccessibilityActionsMoveOneStepAndRespectListBounds() {
+        showFavorites()
+        ui.onNodeWithTag("favorites").performClick()
+        fun options(id: String) = ui.onNodeWithTag("reorder-$id").fetchSemanticsNode()
+            .config[SemanticsActions.CustomActions]
+        assertEquals(listOf("Move down"), options("D1").map { it.label })
+        assertEquals(listOf("Move up"), options("C3").map { it.label })
+        val up = options("C2").single { it.label == "Move up" }
+        ui.runOnIdle { assertTrue(up.action()) }
+        assertRoomOrder("C2", "D1", "C3")
+        val down = options("C2").single { it.label == "Move down" }
+        ui.runOnIdle { assertTrue(down.action()) }
+        assertRoomOrder("D1", "C2", "C3")
+        ui.runOnIdle { assertEquals(listOf("C2" to "D1", "C2" to "C3"), favoriteMoves) }
+        ui.onNodeWithTag("room-C2").performTouchInput { longClick() }
+        ui.onNodeWithTag("room-C2").assertDoesNotExist()
+    }
+
+    @Test fun draggingAtTheEdgeScrollsBeyondTheOriginalViewport() {
+        val rooms = List(48) { Room("C$it", "Chat $it", false) }
+        val ids = rooms.map { it.id }
+        show(workspace.copy(
+            inbox = workspace.inbox!!.copy(rooms = rooms), favorites = ids.toSet(), favoriteOrder = ids,
+        ))
+        ui.onNodeWithTag("favorites").performClick()
+        val list = ui.onNodeWithTag("rooms")
+        val viewport = list.fetchSemanticsNode().boundsInRoot
+        val first = ui.onNodeWithTag("reorder-C0").fetchSemanticsNode().boundsInRoot
+        val start = first.center - viewport.topLeft
+        val initiallyVisible = (viewport.height / ui.onNodeWithTag("room-C0").fetchSemanticsNode().boundsInRoot.height).toInt()
+        ui.mainClock.autoAdvance = false
+        try {
+            list.performTouchInput {
+                down(start)
+                moveTo(Offset(start.x, viewport.height - 2f))
+            }
+            ui.mainClock.advanceTimeBy(1_500)
+            list.performTouchInput { up() }
+        } finally {
+            ui.mainClock.autoAdvance = true
+        }
+        ui.runOnIdle {
+            assertTrue(screen.favoriteOrder.indexOf("C0") > initiallyVisible)
+            assertEquals(1, favoriteMoves.size)
+            assertEquals(null, screen.room)
+        }
+    }
+
     @Test fun longPressTogglesFavoritesAndOpeningChatPreservesSelectedTab() {
         show()
         ui.onNodeWithTag("favorites").performClick().assertIsSelected()
@@ -175,6 +305,50 @@ class ScreenTest {
         ui.runOnIdle { assertTrue(screen.favorites.isEmpty()) }
     }
 
+    @Test fun statusBadgeStaysCenteredOnThePhotoWithoutClippingAtLargeFontSizes() {
+        screen = workspace.copy(status = ProfileStatus("Focus", ":headphones:"))
+        var scale by mutableStateOf(1f)
+        ui.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, scale)) {
+                FossSlackScreen(screen, actions)
+            }
+        }
+        for (fontScale in listOf(1f, 1.5f, 2f)) {
+            ui.runOnIdle { scale = fontScale }
+            ui.onNodeWithText("Example", useUnmergedTree = true).assertDoesNotExist()
+            ui.onNodeWithText("Focus", useUnmergedTree = true).assertDoesNotExist()
+            val photo = ui.onNodeWithTag("profile-photo", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val badge = ui.onNodeWithTag("profile-status", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val node = ui.onNodeWithText("🎧", useUnmergedTree = true).assertIsDisplayed()
+            val glyph = node.fetchSemanticsNode().boundsInRoot
+            val results = mutableListOf<TextLayoutResult>()
+            node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+            val layout = results.single()
+            with(layout.layoutInput.density) {
+                assertEquals(28.dp.toPx(), badge.width, 1f)
+                assertEquals(28.dp.toPx(), badge.height, 1f)
+                assertEquals(18.dp.toPx(), layout.layoutInput.style.fontSize.toPx(), 1f)
+            }
+            assertEquals(photo.center.x, badge.center.x, 1f)
+            assertEquals(photo.center.y, badge.center.y, 1f)
+            assertEquals(badge.center.x, glyph.center.x, 1f)
+            assertEquals(badge.center.y, glyph.center.y, 1f)
+            assertEquals(1, layout.lineCount)
+            assertTrue("Clipped emoji at scale $fontScale", !layout.didOverflowHeight && !layout.isLineEllipsized(0))
+            assertTrue(layout.getLineBottom(0) <= glyph.height + 1f)
+            // Text layout rounds to whole pixels, while glyph advances can be fractional.
+            assertTrue(layout.getLineLeft(0) >= -1f && layout.getLineRight(0) <= glyph.width + 1f)
+            assertTrue(glyph.width <= badge.width + 1f && glyph.height <= badge.height + 1f)
+        }
+        ui.onNodeWithTag("profile").assertContentDescriptionContains(":headphones:").performClick()
+        ui.onNodeWithText("Example · Active").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithTag("edit-status").performScrollTo().assertIsDisplayed()
+            .assertTextContains("Focus").assertContentDescriptionContains(":headphones:")
+        ui.onNode(hasTestTag("profile-status") and hasAnyAncestor(isDialog()), useUnmergedTree = true)
+            .assertDoesNotExist()
+    }
+
     @Test fun initialProfileChecksAvailabilityUntilSlackReportsActiveOrAway() {
         show(workspace.copy(inbox = null))
         ui.onNodeWithTag("profile").assertContentDescriptionContains("Checking availability").performClick()
@@ -185,7 +359,7 @@ class ScreenTest {
         ui.onNodeWithText("Example · Active").assertIsDisplayed()
         ui.runOnIdle { screen = workspace.copy(inbox = workspace.inbox!!.copy(active = false)) }
         ui.onNodeWithText("Example · Away").assertIsDisplayed()
-        ui.onNodeWithTag("profile-presence").assertIsOff() // Automatic presence can also be away.
+        ui.onNodeWithTag("profile-presence-auto").assertIsSelected() // Automatic presence can also be away.
         ui.onNodeWithTag("dismiss-profile").performScrollTo().performClick()
         ui.onNodeWithTag("profile").assertContentDescriptionContains("Away")
     }
@@ -233,15 +407,15 @@ class ScreenTest {
         ui.setContent { CompositionLocalProvider(LocalPictures provides images) { FossSlackScreen(screen, actions) } }
         ui.onNodeWithTag("room-D1").assertTextContains("SH")
         ui.runOnIdle { assertEquals(setOf("me" to 128, "sam" to 128), requested) }
-        val emoji = ui.onNodeWithContentDescription(":headphones:", useUnmergedTree = true)
-            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val status = ui.onNodeWithText("Heads down", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-        assertTrue(emoji.right <= status.left && emoji.center.y in status.top..status.bottom)
-        ui.onNodeWithTag("profile").assertTextContains("Heads down")
+        ui.onNodeWithText("Heads down", useUnmergedTree = true).assertDoesNotExist()
+        ui.onNodeWithTag("profile-status", useUnmergedTree = true).assertIsDisplayed()
+        ui.onNodeWithTag("profile")
             .assertContentDescriptionContains("Active").assertContentDescriptionContains(":headphones:")
             .performClick()
-        ui.onNodeWithTag("profile-presence").performScrollTo().assertIsOff().performClick()
-        ui.onNodeWithTag("profile-presence").assertIsOn()
+        ui.onNodeWithText("Example · Active").assertIsDisplayed()
+        ui.onNodeWithTag("edit-status").assertTextContains("Heads down")
+        ui.onNodeWithTag("profile-presence-auto").performScrollTo().assertIsSelected()
+        ui.onNodeWithTag("profile-presence-away").performClick().assertIsSelected()
         ui.onNodeWithTag("dismiss-profile").performScrollTo().performClick()
         ui.onNodeWithTag("profile").assertContentDescriptionContains("Away")
     }
@@ -348,15 +522,38 @@ class ScreenTest {
         ui.onNodeWithText("Message 79").assertIsDisplayed()
     }
 
+    @Test fun activeSelectionIsSharedAcrossMenusWithoutOverridingTheSlackDot() {
+        show(workspace.copy(inbox = workspace.inbox!!.copy(active = false)))
+        ui.onNodeWithTag("profile").performClick()
+        ui.onNodeWithTag("profile-presence-auto").performScrollTo().assertIsSelected()
+        ui.onNodeWithTag("profile-presence-active").performClick().assertIsSelected()
+        ui.onNodeWithTag("profile-presence-auto").assertIsNotSelected()
+        ui.onNodeWithText("Example · Away").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithTag("dismiss-profile").performScrollTo().performClick()
+        ui.onNodeWithTag("profile").assertContentDescriptionContains("Away")
+        ui.onNodeWithTag("more").performClick()
+        ui.onNodeWithTag("account").performClick()
+        ui.onNodeWithTag("presence-active").performScrollTo().assertIsSelected()
+        ui.onNodeWithTag("presence-auto").performClick().assertIsSelected()
+        ui.runOnIdle {
+            assertEquals(listOf(Presence.ACTIVE, Presence.AUTO), presenceChoices)
+            assertEquals(false, screen.keepActive)
+        }
+    }
+
     @Test fun changeAvailabilityAndAlertsAndConfirmSignOut() {
         show()
         ui.onNodeWithTag("more").performClick()
         ui.onNodeWithTag("account").performClick()
-        ui.onNodeWithTag("presence").performScrollTo().assertIsOff().performClick()
-        ui.onNodeWithTag("presence").assertIsOn()
+        ui.onNodeWithTag("presence-auto").performScrollTo().assertIsSelected()
+        ui.onNodeWithTag("presence-active").performClick().assertIsSelected()
+        ui.onNodeWithTag("presence-away").performClick().assertIsSelected()
         ui.runOnIdle { assertEquals(Presence.AWAY, screen.inbox!!.presence) }
-        ui.onNodeWithTag("presence").performClick()
-        ui.runOnIdle { assertEquals(Presence.AUTO, screen.inbox!!.presence) }
+        ui.onNodeWithTag("presence-auto").performClick().assertIsSelected()
+        ui.runOnIdle {
+            assertEquals(Presence.AUTO, screen.inbox!!.presence)
+            assertEquals(listOf(Presence.ACTIVE, Presence.AWAY, Presence.AUTO), presenceChoices)
+        }
         ui.onNodeWithTag("alerts").performScrollTo().assertIsOff().performClick()
         ui.runOnIdle { assertTrue(screen.alerts) }
         ui.onNodeWithTag("logout").performScrollTo().performClick()
@@ -397,7 +594,9 @@ class ScreenTest {
             assertTrue(status.expiresAt - 45 * 60 in before..Instant.now().epochSecond)
         }
         ui.onNodeWithTag("clear-status").performScrollTo().performClick()
-        ui.onNodeWithText("Set a status").assertIsDisplayed()
+        ui.onNodeWithTag("profile-status", useUnmergedTree = true).assertDoesNotExist()
+        ui.onNodeWithTag("profile").performClick()
+        ui.onNodeWithTag("edit-status").performScrollTo().assertTextContains("Set a status")
         ui.runOnIdle {
             assertEquals(1, statusLoads)
             assertEquals(ProfileStatus(), screen.status)

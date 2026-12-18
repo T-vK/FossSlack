@@ -35,7 +35,7 @@
         <service android:name=".AlertService" android:exported="false"
             android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="User-enabled Slack message and mention listener without a push provider. Stopped from the ongoing notification."/>
+                android:value="User-enabled live Slack availability, message and mention listener without a push provider. Stopped from the ongoing notification."/>
         </service>
     </application>
 </manifest>

@@ -26,8 +26,11 @@ internal class Controller(
     private val createAlerts: (() -> Alerts)? = null,
     private val schedule: StatusSchedule? = null,
     private val rememberRealTime: (Boolean) -> Unit = {},
+    private val rememberActive: (Boolean) -> Unit = {},
     private val isFavorite: (Account, String) -> Boolean = { _, _ -> false },
     private val rememberFavorite: (Account, String, Boolean) -> Unit = { _, _, _ -> },
+    private val loadFavoriteOrder: (Account, Set<String>) -> List<String> = { _, _ -> emptyList() },
+    private val rememberFavoriteOrder: (Account, List<String>) -> Unit = { _, _ -> },
 ) {
     private val mutable = MutableStateFlow(Screen())
     val state = mutable.asStateFlow()
@@ -38,6 +41,7 @@ internal class Controller(
     private var jobs = SupervisorJob(scope.coroutineContext[Job])
     private var polling: Job? = null
     private var presenceJob: Job? = null
+    private var presenceWrite: Job? = null
     private var conversation: Job? = null
     private var tracker: Alerts? = null
     private var notificationRoom: Target? = null
@@ -59,14 +63,14 @@ internal class Controller(
     private var profileRead: Job? = null
     private var previews: ChatPreviews? = null
     private val knownFavorites = mutableSetOf<String>()
-    private val needSocket get() = visible || (running && screen.alerts && screen.realTime)
+    private val needSocket get() = visible || (running && screen.liveInBackground)
 
-    fun restore(client: Slack?, alerts: Boolean = false, realTime: Boolean = false) {
+    fun restore(client: Slack?, alerts: Boolean = false, realTime: Boolean = false, keepActive: Boolean = false) {
         reset()
         slack = client
         mutable.value = Screen(checkingLogin = client != null, alerts = alerts && client != null)
         if (client == null) return
-        mutable.update { it.copy(scheduled = schedule?.read(), realTime = alerts && realTime) }
+        mutable.update { it.copy(scheduled = schedule?.read(), realTime = alerts && realTime, keepActive = keepActive) }
         previews = ChatPreviews(
             CoroutineScope(scope.coroutineContext + jobs), client, clock, { pauseUntil },
             error = { problem(it, automatic = true) }, update = ::previewReady,
@@ -77,10 +81,12 @@ internal class Controller(
     }
 
     private fun reset() {
+        slack?.connection?.keepActive(false)
         jobs.cancel()
         jobs = SupervisorJob(scope.coroutineContext[Job])
         polling = null
         presenceJob = null
+        presenceWrite = null
         slack = null
         tracker = null
         pauseUntil = 0L
@@ -122,7 +128,8 @@ internal class Controller(
             else -> "Slack couldn’t complete the request (${e.code})."
         }
         if (automatic) transientProblem = text
-        mutable.update { it.copy(checkingLogin = false, loading = false, refreshing = false, error = text) }
+        val retry = automatic && (e.code == "offline" || e.code == "ratelimited" || e.code.startsWith("http_5"))
+        mutable.update { it.copy(checkingLogin = it.checkingLogin && retry, loading = false, refreshing = false, error = text) }
     }
 
     fun foreground(value: Boolean) {
@@ -139,17 +146,18 @@ internal class Controller(
 
     private fun syncSocket(client: Slack) {
         client.connection?.foreground(visible)
+        client.connection?.keepActive(screen.keepActive && needSocket)
         if (!needSocket) {
             presenceJob?.cancel()
             presenceJob = null
-            mutable.update { it.copy(connected = false) }
+            mutable.update { it.copy(connected = false, livePresence = null) }
         } else {
             if (screen.account != null) startPresence(client)
         }
     }
 
     fun networkChanged() {
-        if (needSocket && screen.realTime) slack?.connection?.networkChanged()
+        if (needSocket && screen.liveInBackground) slack?.connection?.networkChanged()
     }
 
     fun userInteraction() {
@@ -168,7 +176,7 @@ internal class Controller(
     }
 
     fun reportFocus() {
-        if (visible && screen.connected && screen.inbox?.presence == Presence.AUTO) {
+        if (visible && !screen.keepActive && screen.connected && screen.inbox?.presence == Presence.AUTO) {
             slack?.connection?.reportFocus()
         }
     }
@@ -177,6 +185,7 @@ internal class Controller(
     private fun startPresence(client: Slack) {
         if (!needSocket || presenceJob != null) return
         val connection = client.connection ?: return
+        connection.observeSelf(screen.account?.userId ?: return)
         // A sibling of polling so refresh, navigation and alerts never restart the socket.
         presenceJob = scope.launch(jobs) {
             val presenceChecks = Channel<Unit>(Channel.CONFLATED)
@@ -190,17 +199,26 @@ internal class Controller(
             val incoming = launch {
                 connection.events.collect { event -> receive(client, event) }
             }
+            val availability = launch {
+                connection.selfPresence?.collect { reported ->
+                    mutable.update { it.copy(livePresence = reported) }
+                }
+            }
             launch {
+                fun waitingForActive(): Boolean {
+                    val inbox = screen.inbox ?: return false
+                    return (visible || (screen.keepActive && screen.connected)) &&
+                        inbox.presence == Presence.AUTO && !inbox.active
+                }
                 presenceChecks.receiveAsFlow().collectLatest {
-                    if (!visible) return@collectLatest
+                    if (!visible && !screen.keepActive) return@collectLatest
                     updatePresence(client)
                     // Slack may still return the old state just after receiving activity.
                     delay(2_000)
-                    if (visible) updatePresence(client)
-                    val inbox = screen.inbox
-                    if (visible && inbox?.presence == Presence.AUTO && !inbox.active) {
+                    if (visible || waitingForActive()) updatePresence(client)
+                    if (waitingForActive()) {
                         delay(4_000)
-                        if (visible && screen.inbox?.active == false) updatePresence(client)
+                        if (waitingForActive()) updatePresence(client)
                     }
                 }
             }
@@ -210,12 +228,12 @@ internal class Controller(
                 connection.changes.collect { id ->
                     previews?.invalidate(id)
                     if (visible && screen.room?.id == id) refreshVisibleConversation()
-                    else inboxChanges.trySend(Unit)
+                    else if (visible || screen.alerts) inboxChanges.trySend(Unit)
                 }
             }
             val badges = launch {
                 for (event in inboxChanges) {
-                    if (needSocket && clock() >= pauseUntil) {
+                    if (needSocket && (visible || screen.alerts) && clock() >= pauseUntil) {
                         try {
                             refreshInbox(client)
                         } catch (e: SlackError) {
@@ -234,7 +252,8 @@ internal class Controller(
             } finally {
                 status.cancel()
                 incoming.cancel()
-                if (isActive) mutable.update { it.copy(connected = false) }
+                availability.cancel()
+                if (isActive) mutable.update { it.copy(connected = false, livePresence = null) }
                 activity.cancel()
                 badges.cancel()
                 presenceChecks.close()
@@ -247,6 +266,7 @@ internal class Controller(
         try {
             val status = client.refreshPresence()
             currentCoroutineContext().ensureActive()
+            respectManualAway(status.mode)
             mutable.update { state ->
                 state.copy(inbox = state.inbox?.copy(presence = status.mode, active = status.active))
             }
@@ -285,13 +305,54 @@ internal class Controller(
         monitor()
     }
 
+    fun stopBackground() {
+        stopActive()
+        disableAlerts()
+    }
+
+    fun stopActive() {
+        presenceWrite?.cancel()
+        setActiveMode(false)
+    }
+
+    private fun setActiveMode(enabled: Boolean) {
+        if (screen.keepActive == enabled) return
+        rememberActive(enabled)
+        mutable.update { it.copy(keepActive = enabled) }
+        slack?.let(::syncSocket)
+    }
+
+    private fun respectManualAway(mode: Presence) {
+        // A manual override on another Slack client also stops the local loop.
+        if (mode == Presence.AWAY && screen.keepActive && presenceWrite?.isActive != true) {
+            setActiveMode(false)
+        }
+    }
+
     fun toggleFavorite(room: Room) {
         val account = screen.account ?: return
         if (screen.inbox?.rooms?.none { it.id == room.id } != false) return
         val ids = screen.favorites
         val add = room.id !in ids
         rememberFavorite(account, room.id, add)
-        mutable.update { it.copy(favorites = if (add) ids + room.id else ids - room.id) }
+        val order = when {
+            screen.favoriteOrder.isEmpty() -> emptyList()
+            add -> screen.favoriteOrder + room.id
+            else -> screen.favoriteOrder - room.id
+        }
+        if (order != screen.favoriteOrder) rememberFavoriteOrder(account, order)
+        mutable.update { it.copy(favorites = if (add) ids + room.id else ids - room.id, favoriteOrder = order) }
+    }
+
+    fun moveFavorite(roomId: String, beforeId: String?) {
+        val account = screen.account ?: return
+        val order = screen.orderedFavorites().toMutableList()
+        if (!order.remove(roomId)) return
+        val target = if (beforeId == null) order.size else order.indexOf(beforeId)
+        if (target < 0) return
+        order.add(target, roomId)
+        rememberFavoriteOrder(account, order)
+        mutable.update { it.copy(favoriteOrder = order) }
     }
 
     fun refresh() { monitor(manual = true) }
@@ -317,6 +378,7 @@ internal class Controller(
                         mutable.update { it.copy(account = account, checkingLogin = false, loading = true) }
                     }
                     startPresence(client)
+                    if (!visible && screen.keepActive && !screen.alerts) return@launch
                     val current = target
                     if (current != null && visible) {
                         try {
@@ -353,6 +415,7 @@ internal class Controller(
     private suspend fun refreshInbox(client: Slack, force: Boolean = false) = inboxLock.withLock {
         val inbox = client.inbox(forcePresence = force)
         currentCoroutineContext().ensureActive()
+        respectManualAway(inbox.presence)
         val account = screen.account ?: return@withLock
         val previous = screen.inbox?.rooms.orEmpty().associateBy(Room::id)
         val favorites = screen.favorites.toMutableSet()
@@ -360,7 +423,8 @@ internal class Controller(
             if (knownFavorites.add(room.id) && isFavorite(account, room.id)) favorites.add(room.id)
             room.withRecent(previous[room.id])
         }
-        mutable.update { it.copy(inbox = inbox.copy(rooms = rooms), loading = false, favorites = favorites,
+        val order = if (favorites == screen.favorites) screen.favoriteOrder else loadFavoriteOrder(account, favorites)
+        mutable.update { it.copy(inbox = inbox.copy(rooms = rooms), loading = false, favorites = favorites, favoriteOrder = order,
             refreshing = it.refreshing && !force) }
         if (visible) previews?.enqueue(inbox.rooms, force)
         notificationRoom?.let { pending ->
@@ -716,12 +780,20 @@ internal class Controller(
         false
     }
 
-    fun setPresence(value: Presence) {
+    fun setPresence(value: Presence, startActive: () -> Unit = {}) {
         val client = slack ?: return
-        scope.launch(jobs) {
+        presenceWrite?.cancel()
+        if (value != Presence.ACTIVE) setActiveMode(false)
+        presenceWrite = scope.launch(jobs) {
             try {
-                client.presence(value)
+                // Slack supports only auto and manual away. Active is a local
+                // socket policy, never a fabricated server result.
+                client.presence(if (value == Presence.ACTIVE) Presence.AUTO else value)
                 currentCoroutineContext().ensureActive()
+                if (value == Presence.ACTIVE) {
+                    setActiveMode(true)
+                    startActive()
+                }
                 // The original tap may have reached Slack while manual Away was still set.
                 if (visible && value == Presence.AUTO) client.connection?.reportFocus()
                 monitor()

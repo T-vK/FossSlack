@@ -33,7 +33,7 @@ internal fun RealTimeSettings(state: Screen, actions: Actions) {
             "This turns on background alerts and can use substantially more battery.",
         state.realTime, "real-time", actions::realTime,
     )
-    if (state.realTime) {
+    if (state.realTime || state.keepActive) {
         Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
             Text(
                 if (state.connected) "Connected to Slack" else "Connecting to Slack…",

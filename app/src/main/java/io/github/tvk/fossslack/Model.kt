@@ -29,12 +29,14 @@ data class Message(
     val images: List<SlackImage> = emptyList(),
     val markup: SlackMarkup? = null,
 )
-enum class Presence { AUTO, AWAY }
+enum class Presence { AUTO, AWAY, ACTIVE }
 internal data class PresenceStatus(val mode: Presence, val active: Boolean)
 
 /** Requests a presence check after a hello or a successfully sent activity signal. */
 internal interface PresenceConnection {
     val connected: kotlinx.coroutines.flow.StateFlow<Boolean>? get() = null
+    val selfPresence: kotlinx.coroutines.flow.StateFlow<Boolean?>? get() = null
+    fun observeSelf(userId: String) {}
     fun foreground(visible: Boolean) {}
     fun networkChanged() {}
     val events: Flow<kotlinx.serialization.json.JsonObject> get() = emptyFlow()
@@ -42,6 +44,7 @@ internal interface PresenceConnection {
     suspend fun connect(onConnected: () -> Unit)
     fun userInteraction() {}
     fun reportFocus() {}
+    fun keepActive(enabled: Boolean) {}
 }
 
 data class Inbox(
@@ -93,9 +96,34 @@ data class Screen(
     val savingStatus: Boolean = false,
     val refreshing: Boolean = false,
     val favorites: Set<String> = emptySet(),
+    val favoriteOrder: List<String> = emptyList(),
     val realTime: Boolean = false,
     val connected: Boolean = false,
+    val livePresence: Boolean? = null,
+    /** A local request, independent of Slack's reported availability. */
+    val keepActive: Boolean = false,
 )
+
+internal val Screen.needsService get() = alerts || keepActive
+internal val Screen.liveInBackground get() = (alerts && realTime) || keepActive
+
+// Prefer Slack's own live events while subscribed. The Web API also reports
+// manual Away and remains the fallback before hello and on unsupported workspaces.
+internal val Screen.available: Boolean?
+    get() = when {
+        inbox?.presence == Presence.AWAY -> false
+        connected && livePresence != null -> livePresence
+        else -> inbox?.active
+    }
+
+/** Before the first drag, existing favorites keep their chronological order. */
+internal fun Screen.orderedFavorites(): List<String> {
+    val current = inbox?.rooms.orEmpty().filter { it.id in favorites }
+    val remaining = current.mapTo(mutableSetOf()) { it.id }
+    val ranked = favoriteOrder.filter { remaining.remove(it) }
+    return ranked + current.filter { it.id in remaining }
+        .sortedByDescending { it.latest.toBigDecimalOrNull() }.map { it.id }
+}
 
 interface Actions {
     fun userInteraction() {}
@@ -114,6 +142,7 @@ interface Actions {
     fun alerts(enabled: Boolean)
     fun realTime(enabled: Boolean) {}
     fun toggleFavorite(room: Room) {}
+    fun moveFavorite(roomId: String, beforeId: String?) {}
     fun dismissError()
     fun startDirect(contact: Contact)
 }

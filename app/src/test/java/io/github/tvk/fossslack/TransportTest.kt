@@ -77,8 +77,8 @@ class TransportTest {
 
     @Test fun signInOnlyAcceptsSlackWorkspacesAndUsesExactClientOrigin() {
         assertEquals("https://slack.com/signin", loginUrl(""))
-        assertEquals("https://acme.slack.com/signin", loginUrl(" Acme "))
-        assertEquals("https://acme-team.slack.com/signin", loginUrl("https://acme-team.slack.com/"))
+        assertEquals("https://acme.slack.com/ssb/redirect?entry_point=signin", loginUrl(" Acme "))
+        assertEquals("https://acme-team.slack.com/ssb/redirect?entry_point=signin", loginUrl("https://acme-team.slack.com/"))
         listOf("bad.test", "abc.slack.com@evil.org", "user:pass@company", "a/b", "-abcd", "a#b").forEach {
             assertNull(loginUrl(it))
         }

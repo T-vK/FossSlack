@@ -23,7 +23,7 @@ FossSlack requires Android 8 or later and a current Android System WebView. Slac
 ## Sign in
 
 1. Tap **Sign in with Slack**. Enter your workspace address, or leave it blank to find workspaces by email.
-2. Complete sign-in on Slack’s own website. You may need to enter an email code. Select the workspace and open it in the browser if prompted.
+2. Complete sign-in on Slack’s own website. Workspace sign-in can offer **sign in with a password instead**. Slack may also ask for an email code or a human check such as reCAPTCHA. If Slack tries to launch its desktop app, tap **use Slack in your browser**.
 3. When Slack opens the workspace, FossSlack switches to its native inbox. No bot, manually copied token, developer console or separate server is needed.
 
 This preview uses Slack’s **web sign-in** inside the app. It has no privileged access to the official Android app. Workspaces that require an external identity provider, an approved mobile client or device management may block this flow. Only use FossSlack with workspaces where you have permission. Slack’s [API terms](https://slack.com/terms/api) apply to API use. Slack can change its web session format and unread summary endpoint at any time.

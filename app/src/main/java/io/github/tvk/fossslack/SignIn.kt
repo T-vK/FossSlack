@@ -6,6 +6,8 @@ import android.net.Uri
 import android.webkit.*
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -24,7 +26,9 @@ internal fun loginUrl(workspace: String): String? {
     val name = workspace.trim().lowercase().removePrefix("https://").removeSuffix("/").removeSuffix(".slack.com")
     if (name.isBlank()) return if (workspace.isBlank()) "https://slack.com/signin" else null
     if (!name.matches(Regex("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"))) return null
-    return "https://$name.slack.com/signin"
+    // Slack's workspace redirect offers password sign-in where enabled.
+    // The plain /signin URL can silently fall back to the email-code-only page.
+    return "https://$name.slack.com/ssb/redirect?entry_point=signin"
 }
 
 internal fun isSlackPage(url: String): Boolean = runCatching {
@@ -80,7 +84,7 @@ internal fun SignIn(onCancel: () -> Unit, onSuccess: (Session) -> Unit) {
                 val url = start
                 if (url == null) {
                     val destination = loginUrl(workspace)
-                    Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                    Column(Modifier.verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                         Text("Open your workspace", style = MaterialTheme.typography.headlineMedium)
                         Text("Sign in on Slack’s own page. FossSlack uses the workspace session on this device for messages, presence and alerts.")
                         OutlinedTextField(workspace, { workspace = it }, singleLine = true,
@@ -88,17 +92,23 @@ internal fun SignIn(onCancel: () -> Unit, onSuccess: (Session) -> Unit) {
                             label = { Text("Workspace URL (optional)") },
                             placeholder = { Text("example.slack.com") },
                             isError = destination == null,
-                            supportingText = { Text(if (destination == null) "Enter a workspace name or Slack URL." else "Leave blank to find workspaces by email.") },
+                            supportingText = { Text(if (destination == null) "Enter a workspace name or Slack URL." else "Enter a workspace to use a password, or leave blank for email sign-in.") },
                             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, keyboardType = KeyboardType.Uri))
                         Button(onClick = { start = destination }, enabled = destination != null,
                             modifier = Modifier.fillMaxWidth().height(52.dp).testTag("continue")) { Text("Continue to Slack") }
                     }
                 } else {
+                    if (!loading && issue == null && host.endsWith(".slack.com") && host != "app.slack.com") {
+                        Text("If Slack asks to open its app, choose “use Slack in your browser”.",
+                            style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+                    }
                     if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                     AndroidView(
                         modifier = Modifier.fillMaxSize(),
                         factory = { context ->
                             WebView(context).apply {
+                                isFocusable = true
+                                isFocusableInTouchMode = true
                                 settings.javaScriptEnabled = true
                                 settings.domStorageEnabled = true
                                 settings.allowFileAccess = false
@@ -116,6 +126,9 @@ internal fun SignIn(onCancel: () -> Unit, onSuccess: (Session) -> Unit) {
                                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
                                 webViewClient = object : WebViewClient() {
                                     override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean {
+                                        // Keep the successful sign-in on this device when Slack
+                                        // offers to launch the official desktop application.
+                                        if (request.url.scheme == "slack") return true
                                         val blocked = !isSlackPage(request.url.toString())
                                         if (blocked && request.isForMainFrame) {
                                             issue = "This sign-in leaves slack.com. Please use Slack’s email sign-in."

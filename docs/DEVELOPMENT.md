@@ -62,3 +62,18 @@ Use an isolated workspace with permission to test and an up-to-date System WebVi
 5. Stop alerts, confirm the listener disappears and sign out. Reopen the app to verify that no message or account appears.
 
 The automated journey validates the Android behavior independently of Slack availability. Live sign-in, workspace policy and web session compatibility still require a live check for each candidate.
+
+
+## Cloud messaging tests
+
+The default Android suite uses local fixtures for Slack and token issuance. `CloudPushJourneyTest` exercises the Android receiver, network job and notification manager. `CloudPushTest` covers the handshake, timing, cancellation and rotation. `PushDeviceTest` checks the manifest permission, Android Keystore storage and job lifecycle.
+
+To contact the installed Play services or microG on a disposable device, install the debug app and test APK and run the following command. This opt-in test requests a real address for the app. It does not disclose the address or contact Slack.
+
+```sh
+adb shell am instrument -w -e liveProvider true \
+  -e class io.github.tvk.fossslack.PushDeviceTest#liveProviderRegistration \
+  io.github.tvk.fossslack.debug.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+[Use the in-app test](ANDROID_PUSH.md) with a signed-in test workspace to verify Slack delivery separately.

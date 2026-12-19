@@ -2,7 +2,7 @@
 
 # FossSlack
 
-A small, unofficial Android client for Slack with one active workspace at a time. Read your channels, start a direct message, and get alerts for DMs and mentions. No Firebase, Google Play services, analytics, ads or third-party notification relay.
+A small, unofficial Android client for Slack with one active workspace at a time. Read your channels, start a direct message, and get alerts for DMs and mentions. Works without Google Play services. No bundled Firebase SDK, analytics, ads or FossSlack relay server.
 
 [![Android CI](https://github.com/T-vK/FossSlack/actions/workflows/ci.yml/badge.svg)](https://github.com/T-vK/FossSlack/actions/workflows/ci.yml)
 
@@ -85,11 +85,11 @@ Active mode requires notifications and can significantly increase battery use. I
 
 ## Notifications
 
-FossSlack connects directly to Slack. For lower battery use with background notifications, choose **Auto** in your profile and enable **Background alerts** with **Real-time alerts** off. Neither Google Play services nor microG changes how FossSlack receives messages. See [why Slack’s Android push service needs more than a web login](docs/ANDROID_PUSH.md).
+Open **⋮ → Account and alerts** and turn on **Background alerts**. Allow notifications when Android asks. Tap an alert to open its conversation. To turn off alerts, use the same setting or the ongoing notification’s **Stop** action.
 
-Open **⋮ → Account and alerts** and allow notifications. Choose how to receive direct messages and mentions. Use **Stop** or **Stop all** in the ongoing notification to turn off background checks. Tap a message notification to open its conversation or thread. FossSlack applies the chat settings above. Slack’s global notification schedules, Do Not Disturb and keyword settings are separate.
-
-- **Background alerts** checks for unread DMs and mentions about every 15 seconds. The open app also uses live events and refreshes the current conversation about every 5 seconds.
+- **Background alerts** checks for unread DMs and mentions roughly every 15 seconds. The open app also uses live events and refreshes the current conversation about every 5 seconds.
+- **Cloud messaging (FCM)** is experimental and off by default. It requires Google Play services or microG with cloud messaging enabled. Choose **Auto** availability for the lowest background activity. Keep the screen open for the test result. Only a received and acknowledged Slack test push stops frequent polling. **Test again** retries a failed setup. Turn cloud messaging off to return to regular checks.
+- With verified push, Android wakes FossSlack to fetch messages from Slack. A periodic job checks for missed messages about every 15 minutes when Android permits. Slack’s mobile notification preferences, quiet hours and desktop activity can affect which events wake the phone. Thread-only replies can be missed. [Setup, privacy and limitations](docs/ANDROID_PUSH.md).
 - **Real-time alerts** includes background checks and keeps the Slack connection open with the screen off. Incoming messages can trigger alerts immediately. The app attempts to reconnect after network changes and warns once after detecting a continuous 30-second disconnect. The warning clears on recovery. Checks catch up on top-level messages and may miss thread-only replies while offline.
 - **Allow unrestricted battery use** opens an Android prompt. Only you can approve the exemption. Real-time mode keeps the CPU awake for socket heartbeats, which can substantially increase battery use. A live connection may affect Slack’s automatic presence even without activity signals.
 
@@ -100,6 +100,8 @@ Active mode and real-time alerts attempt to restart after reboot or an app updat
 FossSlack sends sign-in details to Slack’s own web form. When you opt in to saving, it stores the details you entered in the native form after a successful login. Saved entries and the active workspace session are encrypted separately using Android Keystore keys. The app clears WebView cookies and web storage when sign-in ends. API requests go directly to Slack.
 
 **Anyone who can open FossSlack on your unlocked phone can use a saved sign-in.** Saved accounts survive sign-out. Use **Saved accounts → Forget** to remove an entry, or leave saving off on a shared device. FossSlack does not collect credentials typed directly into the web page.
+
+**Optional cloud messaging** gives Slack a token for this installation. Slack’s push payloads travel through Google, including with microG, and can contain message content. FossSlack uses the payload to trigger a check and builds alerts from authenticated Slack data. It encrypts the registration locally. Turning the option off or signing out clears it and requests removal from Slack. Removal can fail if the device is offline or the session has expired.
 
 The app keeps messages, drafts and decoded images in memory. An upcoming status is stored encrypted until it is sent, cancelled or expires. Screenshots are allowed, including on the sign-in page. It saves local favorites, the Active mode preference, chat overrides, unread mention counts and notification timestamps keyed by hashed identifiers so a restarted listener can avoid duplicate alerts. Android may retain notification previews and history according to your system settings.
 

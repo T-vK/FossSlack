@@ -120,7 +120,7 @@ internal class SessionStore(context: Context) {
         val data = cipher.iv + cipher.doFinal((session.teamId + "\n" + session.token + "\n" + session.workspaceCookie).toByteArray())
         // Preferences scoped to a workspace and user can stay. Never transfer an
         // old account's scheduled status, background service or alert cursors.
-        val replace = prefs.edit().remove("scheduled").remove("keepActive").remove("realTime")
+        val replace = prefs.edit().remove("scheduled").remove("push").remove("keepActive").remove("realTime")
             .remove("alerts").remove("since").putString("workspace", Base64.encodeToString(data, Base64.NO_WRAP))
         prefs.all.keys.filter { it.startsWith("seen.") }.forEach { replace.remove(it) }
         check(replace.commit())
@@ -134,6 +134,32 @@ internal class SessionStore(context: Context) {
         val plain = cipher.doFinal(data, 12, data.size - 12).decodeToString()
         val (team, token, cookie) = plain.split('\n')
         return Session(token, team, cookie)
+    }
+
+    /** Bind the FCM address to exactly this login, even for two people on one team. */
+    fun savePush(session: Session, value: PushRegistration?) {
+        if (value == null) {
+            check(prefs.edit().remove("push").commit())
+            return
+        }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, store.getKey(alias, null) as SecretKey)
+        cipher.updateAAD(("push:" + session.token).toByteArray())
+        val plain = listOf(value.checkedAt, value.deviceId, value.token).joinToString("\n")
+        val data = cipher.iv + cipher.doFinal(plain.toByteArray())
+        check(prefs.edit().putString("push", Base64.encodeToString(data, Base64.NO_WRAP)).commit())
+    }
+
+    fun loadPush(session: Session): PushRegistration? {
+        val encoded = prefs.getString("push", null) ?: return null
+        return runCatching {
+            val data = Base64.decode(encoded, Base64.NO_WRAP)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, store.getKey(alias, null) as SecretKey, GCMParameterSpec(128, data, 0, 12))
+            cipher.updateAAD(("push:" + session.token).toByteArray())
+            val (time, device, token) = cipher.doFinal(data, 12, data.size - 12).decodeToString().split('\n')
+            PushRegistration(token, device, time.toLong())
+        }.getOrNull()
     }
 
     fun schedule(value: ScheduledStatus?) {

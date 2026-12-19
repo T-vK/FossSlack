@@ -426,9 +426,11 @@ internal fun ContactPicker(
 }
 
 @Composable
-internal fun Setting(label: String, description: String, checked: Boolean, tag: String, change: (Boolean) -> Unit) {
+internal fun Setting(
+    label: String, description: String, checked: Boolean, tag: String, change: (Boolean) -> Unit, enabled: Boolean = true,
+) {
     Row(
-        Modifier.fillMaxWidth().testTag(tag).toggleable(checked, role = Role.Switch, onValueChange = change)
+        Modifier.fillMaxWidth().testTag(tag).toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = change)
             .padding(16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -437,7 +439,7 @@ internal fun Setting(label: String, description: String, checked: Boolean, tag: 
             Spacer(Modifier.height(4.dp))
             Text(description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Switch(checked = checked, onCheckedChange = null)
+        Switch(checked = checked, enabled = enabled, onCheckedChange = null)
     }
 }
 
@@ -468,6 +470,7 @@ internal fun Preferences(
                         stringResource(R.string.ws_background_hint),
                         state.alerts, "alerts", actions::alerts,
                     )
+                    if (state.alerts) CloudPushSettings(state, actions)
                     RealTimeSettings(state, actions)
                 }
             }

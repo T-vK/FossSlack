@@ -1,6 +1,23 @@
 # Can FossSlack use Slack’s Android push notifications?
 
-**Slack’s Android app registers for push with `push.add`. Whether this works with FossSlack’s web session and independently signed app is untested.** FossSlack currently uses a direct Slack connection and polling. Installing Google Play services or enabling cloud messaging in microG does not change the delivery mode.
+FossSlack 0.1.5 includes **experimental, opt-in cloud messaging**. It uses the installed Google Play services or microG and Slack’s Android push API. It needs no separate server, bundled Firebase SDK, Slack app installation or change to the sign-in flow. The API is undocumented and availability varies by device and workspace.
+
+## Try it on your phone
+
+1. Choose **Auto** availability. In microG, enable device registration and cloud messaging if you want to use FCM.
+2. Open **⋮ → Account and alerts**. Enable **Background alerts** and then **Cloud messaging (FCM)**. This replaces Real-time alerts only after the test succeeds. Your current listener stays on during setup.
+3. Wait for **Test notification received**. This means the app received a test for this workspace from the expected sender and Slack accepted the acknowledgement. If setup fails, leave polling on or use **Test again**. Turn cloud messaging off to select Real-time alerts.
+4. For a real message check, put the phone to sleep and have another account send a DM. Check Slack’s mobile notification settings and any notification schedule. A test push can succeed even when Slack suppresses an ordinary message.
+
+**Privacy.** Slack receives a token for the installation, a random device identifier, the FossSlack client description and work profile information. Google can process Slack’s notification payload, which may contain message details. The Android receiver checks the protected sender permission, sender number and workspace. Validated channel and thread identifiers can prioritize a joined conversation before the unread count updates. Alerts are built from Slack’s authenticated inbox and history. The app keeps the registration encrypted under Android Keystore and separate from saved sign-in entries. Disabling alerts, switching accounts or signing out discards it locally and attempts to deregister the old destination. Network or session errors may prevent remote cleanup.
+
+## How FossSlack handles delivery
+
+FossSlack requests a registration token for its own package using Slack’s public sender number. This interface is [deprecated in favor of Firebase installation IDs](https://firebase.google.com/docs/cloud-messaging/migrate/tokens-to-fids) and may stop working. The app uses its own Android identity and no copied API keys. The Slack session stays between FossSlack and Slack.
+
+The client registers the address with `push.add`, asks Slack to send a targeted `push.test` and waits up to 20 seconds after the response for a matching test. The notification can arrive before the HTTP response. When Slack supplies an ID with the response, the IDs must match. Otherwise the app accepts a test ID from the protected receiver for that sender and workspace within the pending test window. It then calls `push.ack`. An HTTP success alone never enables push.
+
+After verification, a network job wakes for incoming events. Android may defer expedited work. A separate recovery job checks for missed top-level DMs and mentions about every 15 minutes and checks the provider token daily. A new token triggers a new verification. The existing per-room cursors suppress duplicates and respect mutes. Cold starts defer network requests until there is work. Thread-only replies can be missed. **Active** still needs a continuous Slack connection and a wake lock.
 
 ## What the Android APK shows
 
@@ -16,26 +33,12 @@ This is a static inspection of `com.Slack` 26.12.30.0 (version code 90016512), o
 
 **At Google**, the [Firebase Installations SDK](https://github.com/firebase/firebase-android-sdk/blob/main/firebase-installations/src/main/java/com/google/firebase/installations/remote/FirebaseInstallationServiceClient.java#L443-L456) sends the Android package name and signing certificate fingerprint to Firebase. The same headers appear in the APK’s `FirebaseInstallationServiceClient`. Google supports [optional Android app restrictions](https://docs.cloud.google.com/docs/authentication/api-keys#android). The APK does not reveal Slack’s server-side configuration. [FCM also checks the sender](https://firebase.google.com/docs/cloud-messaging/error-codes#rest). A registration tied only to FossSlack’s own Firebase project would give Slack’s sender a `SENDER_ID_MISMATCH` error.
 
-**What would settle it?** A server-free implementation needs an FCM registration that Slack’s [push service](https://slack.engineering/tracing-notifications/) is authorized to address. On an independently signed FossSlack build, verify workspace registration and receipt of a matching test push with the Slack socket and polling stopped. Repeat with Play services and microG, then check token renewal and removal on sign-out. Until those checks pass, keep the direct connection and polling available. No live registration or delivery test was performed during this APK inspection.
+## What was verified
+
+On an isolated Android 14 emulator, Google Play services 23.18.18 returned a real token for the FossSlack debug package with Slack’s sender number. An Android journey using a simulated provider and Slack API verified the receiver, test acknowledgement, foreground-service shutdown, job scheduling, authenticated message selection and duplicate suppression. These tests do not establish that Slack accepts a particular web session or that delivery works on microG. Check the in-app test result on each device.
 
 ## What microG changes
 
 microG [implements FCM](https://github.com/microg/GmsCore/wiki/Implementation-Status). Its [network documentation](https://github.com/microg/GmsCore/wiki/Google-Network-Connections) explains why push requires device registration and communication with Google. Enabling these services can provide the delivery mechanism. Slack still needs a way to address the recipient.
 
-## Options on this phone
-
-| Goal | Settings | Trade-off |
-| --- | --- | --- |
-| Lower background usage with alerts | Auto and Background alerts, with Real-time alerts off | Checks roughly every 15 seconds. Android may defer checks during sleep. |
-| Faster alerts | Enable Real-time alerts | Keeps a Slack connection and a partial wake lock in the background. Periodic checks catch up after missed events. |
-| No background listener | Auto or Away with both alert options off | New messages load when the app is open. |
-
-**Active** keeps the connection and wake lock even if message alerts are off. It sends a presence signal every 20–25 seconds. Push alone could not remove this cost while preserving that behavior.
-
-## What an optional relay would require
-
-This design is outside the current app. A workspace would need to authorize a separate Slack app for the [Events API](https://docs.slack.dev/apis/events-api/). A user would need to grant the relevant [message history scopes](https://docs.slack.dev/reference/events/message/) for the conversations they want covered. Bot events alone cannot mirror a user’s inbox. An always-on service could use [Socket Mode](https://docs.slack.dev/apis/events-api/using-socket-mode/) to receive those events over an outbound connection.
-
-The service would see the subscribed Slack events, including message content. It could filter them and send an encrypted wake-up with conversation and message identifiers through [UnifiedPush’s embedded FCM distributor](https://unifiedpush.org/kdoc/embedded_fcm_distributor/) using signed Web Push. The Slack web session would stay on the phone, which would fetch the message from Slack and apply the existing duplicate and read checks.
-
-Such a mode would need explicit opt-in, authenticated device pairing, token renewal, revocation on sign-out and a successful test notification before suspending background polling. Keep polling selectable and restore it if registration or service health fails. Delivery through both Play services and microG would need device tests. FossSlack ships without this relay, registration code or Firebase SDK.
+For a Google-free setup, leave cloud messaging off and choose regular background checks or Real-time alerts. The latter trades battery life for a continuously connected Slack socket, a partial wake lock and a warning after a sustained disconnect.

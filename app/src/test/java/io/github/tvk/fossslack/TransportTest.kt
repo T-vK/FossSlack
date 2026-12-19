@@ -1,5 +1,6 @@
 package io.github.tvk.fossslack
 
+import java.net.URLDecoder
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
@@ -20,6 +21,68 @@ class TransportTest {
     private val rpc = SlackRpc(session, client)
 
     @After fun finish() { server.shutdown() }
+
+    @Test fun androidPushUsesTheWorkspaceSessionAndOnlyThisInstallation() = runBlocking {
+        val push = SlackPushApi(rpc)
+        val address = "fixture:token+for/testing="
+        val device = "55ab4f08-a2bd-4318-8d94-6ee4e596eb09"
+        val target = mapOf("app_id" to "slackandroid", "push_token" to address)
+        fun checkPost(method: String, expected: Map<String, String>) {
+            val request = server.takeRequest()
+            assertEquals("/api/$method", request.path)
+            assertEquals("POST", request.method)
+            assertEquals("FossSlack/Android", request.getHeader("User-Agent"))
+            assertEquals("Bearer " + session.token, request.getHeader("Authorization"))
+            assertEquals(session.workspaceCookie, request.getHeader("Cookie"))
+            val fields = request.body.readUtf8().split('&')
+            assertEquals(expected.size, fields.size)
+            assertEquals(expected, fields.associate {
+                it.substringBefore('=') to URLDecoder.decode(it.substringAfter('='), "UTF-8")
+            })
+        }
+        server.enqueue(MockResponse().setBody("""{"ok":true}"""))
+        push.add(address, device, workProfile = true)
+        checkPost("push.add", target + mapOf(
+            "device_id" to device, "desc" to "FossSlack/Android", "payload_version" to "15",
+            "is_work_profile" to "true", "os_notifs_off" to "0",
+        ))
+        server.enqueue(MockResponse().setBody("""{"ok":true}"""))
+        assertNull(push.test(address))
+        checkPost("push.test", target)
+        server.enqueue(MockResponse().setBody("""{"ok":true}"""))
+        push.acknowledge("probe-1")
+        checkPost("push.ack", mapOf("unique_id" to "probe-1"))
+        server.enqueue(MockResponse().setBody("""{"ok":true}"""))
+        push.remove(address, device)
+        checkPost("push.remove", target + ("device_id" to device))
+        assertEquals(4, server.requestCount)
+    }
+
+    @Test fun pushFailuresDoNotReplayOrExposeCredentials() {
+        val push = SlackPushApi(rpc)
+        server.enqueue(MockResponse().setResponseCode(307).addHeader("Location", server.url("/unexpected")))
+        server.enqueue(MockResponse().setBody("""{"ok":false,"error":"address:do-not-echo"}"""))
+        for (code in listOf("http_307", "invalid_response")) {
+            val error = assertThrows(SlackError::class.java) {
+                runBlocking { push.add("address:do-not-echo", "device", false) }
+            }
+            assertEquals(code, error.message)
+        }
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test fun pushRequestsCannotOverrideLoginOrSendAddressesToOtherMethods() {
+        for ((method, name) in listOf(
+            "push.add" to "token", "push.list" to "push_token", "push.add?target=bad" to "push_token",
+            "push.ack" to "push_token", "chat.postMessage" to "push_token", "auth.test" to "unique_id",
+            "push.test" to "app_id", "push.remove" to "push_token",
+        )) {
+            assertThrows(IllegalArgumentException::class.java) {
+                runBlocking { rpc.call(method, mapOf(name to "invalid")) }
+            }
+        }
+        assertEquals(0, server.requestCount)
+    }
 
     @Test fun liveHttpRoundTripThroughTheDomainClientIsFormEncodedAndScoped() = runBlocking {
         server.enqueue(MockResponse().setBody("""{"ok":true,"team_id":"T1","user_id":"U1"}"""))

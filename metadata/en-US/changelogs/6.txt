@@ -1,0 +1,3 @@
+Try experimental cloud messaging with Google Play services or microG in Account and alerts. No separate server or bundled Google SDK is required.
+FossSlack keeps polling until the phone receives a Slack test push. If registration fails, the settings show what happened.
+Verified push uses occasional recovery checks. Active mode still keeps its connection open.

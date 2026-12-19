@@ -32,6 +32,7 @@ internal class Controller(
     private val loadFavoriteOrder: (Account, Set<String>) -> List<String> = { _, _ -> emptyList() },
     private val rememberFavoriteOrder: (Account, List<String>) -> Unit = { _, _ -> },
     private val archive: Archive = Archive(),
+    private val stopPush: () -> Unit = {},
 ) {
     private val mutable = MutableStateFlow(Screen())
     val state = mutable.asStateFlow()
@@ -70,13 +71,14 @@ internal class Controller(
     private val knownFavorites = mutableSetOf<String>()
     private val needSocket get() = visible || (running && screen.liveInBackground)
 
-    fun restore(client: Slack?, alerts: Boolean = false, realTime: Boolean = false, keepActive: Boolean = false) {
+    fun restore(client: Slack?, alerts: Boolean = false, realTime: Boolean = false, keepActive: Boolean = false, push: PushState = PushState.OFF) {
         if (screen.account != null) notificationRoom = null
         reset()
         slack = client
         mutable.value = Screen(checkingLogin = client != null, alerts = alerts && client != null)
         if (client == null) return
-        mutable.update { it.copy(scheduled = schedule?.read(), realTime = alerts && realTime, keepActive = keepActive) }
+        mutable.update { it.copy(scheduled = schedule?.read(), realTime = alerts && realTime && !push.enabled, keepActive = keepActive,
+            push = if (alerts) push else PushState.OFF) }
         previews = ChatPreviews(
             CoroutineScope(scope.coroutineContext + jobs), client, clock, { pauseUntil },
             error = { problem(it, automatic = true) }, update = ::previewReady,
@@ -215,7 +217,7 @@ internal class Controller(
                 connection.connected?.collect { up ->
                     mutable.update { it.copy(connected = up) }
                     updateMemberPresence(if (up) connection.memberPresence?.value.orEmpty() else emptyMap())
-                    if (up && screen.realTime) inboxChanges.trySend(Unit)
+                    if (up && screen.realTime && screen.backgroundPolling) inboxChanges.trySend(Unit)
                 }
             }
             val incoming = launch {
@@ -251,12 +253,12 @@ internal class Controller(
                 connection.changes.collect { id ->
                     previews?.invalidate(id)
                     if (visible && screen.room?.id == id) refreshVisibleConversation()
-                    else if (visible || screen.alerts) inboxChanges.trySend(Unit)
+                    else if (visible || screen.backgroundPolling) inboxChanges.trySend(Unit)
                 }
             }
             val badges = launch {
                 for (event in inboxChanges) {
-                    if (needSocket && (visible || screen.alerts) && clock() >= pauseUntil) {
+                    if (needSocket && (visible || screen.backgroundPolling) && clock() >= pauseUntil) {
                         try {
                             refreshInbox(client)
                         } catch (e: SlackError) {
@@ -318,18 +320,51 @@ internal class Controller(
     }
 
     fun realTime(enabled: Boolean) {
-        if (screen.realTime == enabled || (enabled && !screen.alerts)) return
+        if (screen.realTime == enabled || (enabled && (!screen.alerts || screen.push.enabled))) return
         if (!enabled) pendingAlerts.clear()
         rememberRealTime(enabled)
         mutable.update { it.copy(realTime = enabled) }
         slack?.let(::syncSocket)
     }
 
+    fun pushState(value: PushState) {
+        if (!screen.alerts || screen.push == value) return
+        if (value == PushState.VERIFIED) realTime(false)
+        mutable.update { it.copy(push = value) }
+        monitor()
+    }
+
+    /** Fetch from the authenticated workspace. Never display text supplied by a push. */
+    suspend fun pushWake(recovery: Boolean = false, hints: List<PushHint> = emptyList()): Boolean {
+        val client = slack ?: return true
+        val owner = jobs
+        fun current() = owner === jobs && screen.alerts &&
+            (screen.push == PushState.VERIFIED || (recovery && !running && !screen.push.enabled))
+        if (!current()) return true
+        if (clock() < pauseUntil) return false
+        try {
+            if (screen.account == null) {
+                val account = client.account()
+                currentCoroutineContext().ensureActive()
+                if (!current()) return true
+                mutable.update { it.copy(account = account, checkingLogin = false) }
+            }
+            refreshInbox(client, guard = ::current, hints = hints)
+            return true
+        } catch (e: SlackError) {
+            if (!current()) return true
+            problem(e, automatic = true)
+            val retry = e.code == "offline" || e.code == "ratelimited" || e.code.startsWith("http_5")
+            return !current() || !retry
+        }
+    }
+
     fun disableAlerts() {
+        stopPush()
         realTime(false)
         tracker = null
         rememberAlerts(false)
-        mutable.update { it.copy(alerts = false) }
+        mutable.update { it.copy(alerts = false, push = PushState.OFF) }
         monitor()
     }
 
@@ -402,7 +437,8 @@ internal class Controller(
         val client = slack ?: return
         syncSocket(client)
         if (!manual && screen.refreshing) mutable.update { it.copy(refreshing = false) }
-        if (!visible && !(screen.alerts && running) && !screen.checkingLogin) return
+        if (!visible && screen.push == PushState.VERIFIED && !needSocket) return
+        if (!visible && !(screen.backgroundPolling && running) && !screen.checkingLogin) return
         polling = scope.launch(jobs) {
             var backoff = 0L
             var nextInbox = 0L
@@ -418,7 +454,7 @@ internal class Controller(
                         mutable.update { it.copy(account = account, checkingLogin = false, loading = true) }
                     }
                     startPresence(client)
-                    if (!visible && screen.keepActive && !screen.alerts) return@launch
+                    if (!visible && screen.keepActive && !screen.backgroundPolling) return@launch
                     val current = target
                     if (current != null && visible) {
                         try {
@@ -446,15 +482,20 @@ internal class Controller(
                     backoff = (backoff * 2).coerceIn(5_000, 120_000)
                 }
                 delay(maxOf(backoff, if (visible && screen.room != null) 5_000L else 15_000L))
-            } while (visible || (running && screen.alerts))
+            } while (visible || (running && screen.backgroundPolling))
         }
     }
 
     private val inboxLock = Mutex()
 
-    private suspend fun refreshInbox(client: Slack, force: Boolean = false) = inboxLock.withLock {
+    private suspend fun refreshInbox(
+        client: Slack, force: Boolean = false, guard: () -> Boolean = { true },
+        hints: List<PushHint> = emptyList(),
+    ) = inboxLock.withLock {
+        if (!guard()) return@withLock
         val inbox = client.inbox(forcePresence = force)
         currentCoroutineContext().ensureActive()
+        if (!guard()) return@withLock
         respectManualAway(inbox.presence)
         val account = screen.account ?: return@withLock
         val previous = screen.inbox?.rooms.orEmpty().associateBy(Room::id)
@@ -488,7 +529,10 @@ internal class Controller(
             val room = rooms.find { it.id == id } ?: continue
             activeTracker?.live(room, message, visible && screen.room?.id == id, post)
         }
-        activeTracker?.poll(rooms, client, { if (visible && screen.thread == null) screen.room?.id else null }) { room, msg ->
+        activeTracker?.poll(rooms, client, { if (visible && screen.thread == null) screen.room?.id else null },
+            current = { tracker === activeTracker && guard() }, hints = hints,
+            visibleThread = { if (visible) screen.thread?.id else null },
+        ) { room, msg ->
             val current = screen.inbox?.rooms?.find { it.id == room.id }
             if (tracker === activeTracker && screen.alerts && current != null && current.notifyMode != NotifyMode.MUTED) {
                 post(current, msg)

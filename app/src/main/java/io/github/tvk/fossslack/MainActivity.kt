@@ -34,11 +34,58 @@ class FossSlackApp : Application() {
     internal var media by mutableStateOf<WorkspaceMedia?>(null)
         private set
     private val schedule by lazy { AndroidStatusSchedule(this, store) }
-    internal val controller by lazy {
+    internal val pushJobs by lazy { PushJobs(this) }
+    private val pushOperations = kotlinx.coroutines.sync.Mutex()
+    internal var cloud: CloudPush? = null
+
+    private fun pushClient(session: Session): CloudPush {
+        val provider = GmsRegistration(this, SLACK_SENDER)
+        return CloudPush(
+            job, session.teamId, SlackPushApi(SlackRpc(session)),
+            available = { canShowMessages() && provider.available() },
+            register = provider::register,
+            workProfile = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    getSystemService(android.os.UserManager::class.java)?.isManagedProfile
+                } else null
+            },
+            save = { store.savePush(session, it) },
+            schedule = pushJobs::recovery,
+            changed = ::pushChanged,
+            operations = pushOperations,
+        )
+    }
+
+    private fun pushChanged(value: PushState) {
+        val previous = controller.state.value
+        controller.pushState(value)
+        // Android can deny a service start during background renewal. Keep a scheduled
+        // catch-up until a foreground listener actually takes ownership of polling.
+        if (previous.alerts && value != PushState.OFF && value != PushState.VERIFIED) {
+            if (!value.enabled) runCatching { pushJobs.recovery(true) }
+            if (previous.push == PushState.VERIFIED && !previous.keepActive && canShowListener()) {
+                runCatching { startForegroundService(Intent(this, AlertService::class.java)) }
+            }
+        }
+    }
+
+    internal val controller: Controller by lazy {
         Controller(
             job,
             post = { room, msg -> postAlert(this, room, msg) },
-            clear = { media = null; schedule.clear(); store.clear(); notifications.cancelAll() },
+            clear = {
+                cloud?.disable()
+                cloud = null
+                pushJobs.recovery(false)
+                media = null
+                schedule.clear()
+                store.clear()
+                notifications.cancelAll()
+            },
+            stopPush = {
+                cloud?.disable()
+                pushJobs.recovery(false)
+            },
             rememberAlerts = { store.alerts = it },
             clearAlert = { notifications.cancel(it, ALERT_ID) },
             createAlerts = { store.alertTracker() },
@@ -56,7 +103,14 @@ class FossSlackApp : Application() {
     override fun onCreate() {
         super.onCreate()
         runCatching { store.load() }.fold(
-            onSuccess = { controller.restore(it?.let(::client), store.alerts, store.realTime, store.keepActive) },
+            onSuccess = { session ->
+                cloud = session?.let(::pushClient)
+                val push = if (session != null && store.alerts) {
+                    cloud?.restore(store.loadPush(session)) ?: PushState.OFF
+                } else PushState.OFF
+                controller.restore(session?.let(::client), store.alerts, store.realTime, store.keepActive, push)
+                if (store.alerts && push != PushState.OFF && !push.enabled) runCatching { pushJobs.recovery(true) }
+            },
             onFailure = {
                 controller.logout()
                 controller.error(UiError(R.string.error_workspace))
@@ -86,6 +140,9 @@ class FossSlackApp : Application() {
         } catch (_: Exception) {
             return R.string.error_keystore
         }
+        cloud?.disable()
+        pushJobs.recovery(false)
+        cloud = pushClient(session)
         schedule.clear()
         notifications.cancelAll()
         media = pictures
@@ -229,6 +286,20 @@ class MainActivity : ComponentActivity(), Actions {
         } catch (_: IllegalStateException) {
             controller.stopBackground()
             controller.error(UiError(R.string.error_service))
+        }
+    }
+
+    override fun cloudPush(enabled: Boolean) {
+        if (!controller.state.value.alerts) return
+        if (enabled) {
+            if (!canShowMessages()) {
+                controller.error(UiError(R.string.error_channel))
+                return
+            }
+            app.cloud?.enable() ?: controller.pushState(PushState.UNAVAILABLE)
+        } else {
+            app.cloud?.disable()
+            if (controller.state.value.needsService) startListener()
         }
     }
 

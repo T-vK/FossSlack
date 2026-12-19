@@ -8,6 +8,8 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.*
 import okhttp3.*
 
+internal const val SLACK_USER_AGENT = "FossSlack/Android"
+
 /** Only Slack's API can receive the session, even on a redirect. No automatic re-post on I/O failure. */
 internal class SlackRpc(
     private val session: Session,
@@ -19,9 +21,20 @@ internal class SlackRpc(
         "auth.test", "team.prefs.get", "client.userBoot", "users.list", "users.profile.get", "users.profile.set",
         "users.conversations", "users.getPresence", "users.setPresence", "users.prefs.get",
         "client.counts", "conversations.open", "conversations.info", "conversations.history", "conversations.replies", "conversations.mark", "emoji.list", "chat.postMessage",
+        "push.add", "push.test", "push.ack", "push.remove",
     )
     override suspend fun call(method: String, args: Map<String, String>): JsonObject = withContext(Dispatchers.IO) {
         require(method in methods && "token" !in args)
+        // Never allow an unscoped diagnostic, removal, or a push address in another API call.
+        when (method) {
+            "push.add", "push.test", "push.remove" -> {
+                require(!args["push_token"].isNullOrBlank() && "unique_id" !in args)
+                if (method == "push.test") require(args.keys == setOf("app_id", "push_token"))
+                else require(!args["device_id"].isNullOrBlank())
+            }
+            "push.ack" -> require(args.size == 1 && !args["unique_id"].isNullOrBlank())
+            else -> require("push_token" !in args && "unique_id" !in args)
+        }
         val form = FormBody.Builder().apply {
             args.forEach { (key, value) -> add(key, value) }
         }.build()
@@ -29,7 +42,7 @@ internal class SlackRpc(
             .url("https://slack.com/api/$method")
             .header("Cookie", session.workspaceCookie)
             .header("Authorization", "Bearer ${session.token}")
-            .header("User-Agent", "FossSlack/Android")
+            .header("User-Agent", SLACK_USER_AGENT)
             .post(form).build()
         try {
             val call = client.newCall(request)

@@ -59,6 +59,7 @@ private class FakePresence : PresenceConnection {
 private class FakeSlack(val userId: String = "U1") : Slack {
     var rooms = listOf(dm, channel)
     var mode = Presence.AUTO
+    var accountChecks = 0
     var checks = 0
     override var connection: PresenceConnection? = null
     var serverActive = true
@@ -95,6 +96,7 @@ private class FakeSlack(val userId: String = "U1") : Slack {
     val modes = mutableListOf<Presence>()
 
     override suspend fun account(): Account {
+        accountChecks++
         accountGate?.await()
         accountFailure?.let { throw it }
         return Account("Field", "T1", "Me", userId)
@@ -1132,6 +1134,233 @@ class ControllerTest {
         assertEquals(3, f.slack.checks)
         assertNotNull(f.screen.account)
         assertNull(f.screen.error)
+    }
+
+    @Test fun pushStopsBackgroundPollingOnlyAfterVerificationAndPreservesForegroundRefresh() = runTest {
+        val f = Fixture(this)
+        val socket = FakePresence()
+        f.slack.connection = socket
+        f.start(alerts = true)
+        f.app.serviceRunning(true)
+        f.app.realTime(true)
+        runCurrent()
+        f.app.pushState(PushState.TESTING)
+        f.app.foreground(false)
+        runCurrent()
+        assertTrue(f.screen.alerts && f.screen.needsService)
+        assertTrue(f.screen.realTime && f.screen.liveInBackground)
+        val testing = f.slack.checks
+        tick(30_000)
+        assertEquals(testing + 2, f.slack.checks)
+
+        f.app.pushState(PushState.VERIFIED)
+        runCurrent()
+        assertTrue(f.screen.alerts)
+        assertFalse(f.screen.realTime || f.screen.needsService || f.screen.liveInBackground)
+        val idle = f.slack.checks
+        // A service which has not observed its stop request yet must not keep polling.
+        tick(30_000)
+        assertEquals(idle, f.slack.checks)
+        f.app.serviceRunning(false)
+        f.app.foreground(true)
+        runCurrent()
+        assertTrue(f.slack.checks > idle)
+        val foreground = f.slack.checks
+        tick(15_000)
+        assertEquals(foreground + 1, f.slack.checks)
+        assertTrue(socket.visible)
+        f.app.foreground(false)
+        tick(30_000)
+        assertEquals(foreground + 1, f.slack.checks)
+        assertEquals(socket.hellos.size, socket.stops)
+        assertTrue(f.alertPrefs.isEmpty())
+    }
+
+    @Test fun failedPushVerificationKeepsRegularAlertsAndTheirExistingCursor() = runTest {
+        val f = Fixture(this)
+        f.start(alerts = true)
+        f.app.serviceRunning(true)
+        f.app.pushState(PushState.TESTING)
+        f.app.foreground(false)
+        runCurrent()
+        f.slack.rooms = listOf(dm.copy(unread = 1, latest = "101.1"))
+        f.slack.rows[dm.id] = listOf(row("101.1"))
+        tick(15_000)
+        assertEquals(listOf(dm.id to row("101.1")), f.notifications)
+        // This message arrived before fallback, but after the last scheduled check.
+        tick(2_000)
+        f.slack.rooms = listOf(dm.copy(unread = 2, latest = "116.0"))
+        f.slack.rows[dm.id] = listOf(row("101.1"), row("116.0"))
+        f.app.pushState(PushState.TIMEOUT)
+        runCurrent()
+        assertEquals(PushState.TIMEOUT, f.screen.push)
+        assertTrue(f.screen.alerts && f.screen.needsService)
+        assertFalse(f.screen.realTime)
+        val checks = f.slack.checks
+        tick(30_000)
+        assertEquals(checks + 2, f.slack.checks)
+        assertEquals(listOf("101.1", "116.0"), f.notifications.map { it.second.id })
+        assertEquals(dm.id to "101.1", f.slack.requests.last())
+        assertTrue(f.alertPrefs.isEmpty())
+    }
+
+    @Test fun activeAndVerifiedPushKeepPresenceConnectedWithoutAnInboxPollLoop() = runTest {
+        val f = Fixture(this)
+        val socket = FakePresence()
+        f.slack.connection = socket
+        f.app.restore(f.slack, alerts = true, keepActive = true, push = PushState.VERIFIED)
+        f.app.serviceRunning(true)
+        runCurrent()
+        assertTrue(f.screen.needsService && f.screen.liveInBackground && socket.activeEnabled)
+        assertFalse(socket.visible)
+        socket.connected.value = true
+        socket.hellos.single().invoke()
+        runCurrent()
+        val checks = f.slack.checks
+        tick(60_000)
+        assertEquals(checks, f.slack.checks)
+        assertEquals(0, socket.stops)
+        f.app.stopActive()
+        runCurrent()
+        assertEquals(1, socket.stops)
+        assertFalse(f.screen.needsService || socket.activeEnabled)
+        assertTrue(f.screen.alerts)
+        assertEquals(PushState.VERIFIED, f.screen.push)
+    }
+
+    @Test fun coldVerifiedPushStaysIdleUntilWakeThenDeduplicatesAndRespectsMute() = runTest {
+        val f = Fixture(this)
+        val socket = FakePresence()
+        f.slack.connection = socket
+        f.app.restore(f.slack, alerts = true, push = PushState.VERIFIED)
+        tick(45_000)
+        assertEquals(0, f.slack.accountChecks)
+        assertEquals(0, f.slack.checks)
+        assertFalse(f.screen.needsService)
+        f.slack.rooms = listOf(
+            dm.copy(unread = 1, latest = "144.0"),
+            channel.copy(unread = 1, mentions = 1, latest = "144.1", slackNotifyMode = NotifyMode.MUTED),
+        )
+        f.slack.rows[dm.id] = listOf(row("144.0"))
+        f.slack.rows[channel.id] = listOf(row("144.1", mention = true))
+        assertTrue(f.app.pushWake())
+        assertEquals(listOf(dm.id to row("144.0")), f.notifications)
+        assertTrue(f.app.pushWake())
+        assertEquals(listOf(dm.id), f.slack.requests.map { it.first })
+        assertEquals(1, f.notifications.size)
+        assertTrue(f.slack.marks.isEmpty())
+        assertTrue(f.slack.previewCalls.isEmpty())
+        assertTrue(socket.hellos.isEmpty())
+        val checks = f.slack.checks
+        tick(60_000)
+        assertEquals(checks, f.slack.checks)
+        f.app.disableAlerts()
+        f.slack.rooms = listOf(dm.copy(unread = 2, latest = "204.0"))
+        f.slack.rows[dm.id] = listOf(row("204.0"))
+        assertTrue(f.app.pushWake())
+        assertEquals(checks, f.slack.checks)
+        assertEquals(1, f.notifications.size)
+    }
+
+    @Test fun pushWakeRetriesTemporaryFailureAndSuppressesHistoryArrivingAfterDisable() = runTest {
+        val f = Fixture(this)
+        f.app.restore(f.slack, alerts = true, push = PushState.VERIFIED)
+        f.slack.inboxFailure = SlackError("offline")
+        assertFalse(f.app.pushWake())
+        f.slack.inboxFailure = null
+        val checks = f.slack.checks
+        tick(30_000)
+        assertEquals(checks, f.slack.checks)
+        f.slack.rooms = listOf(dm.copy(unread = 1, latest = "129.0"))
+        f.slack.rows[dm.id] = listOf(row("129.0"))
+        val gate = CompletableDeferred<Unit>()
+        f.slack.historyGate = gate
+        val wake = backgroundScope.launch { f.app.pushWake() }
+        runCurrent()
+        assertEquals(1, f.slack.requests.size)
+        f.app.disableAlerts()
+        gate.complete(Unit)
+        runCurrent()
+        assertTrue(wake.isCompleted)
+        assertTrue(f.notifications.isEmpty())
+        assertFalse(f.screen.alerts || f.screen.needsService)
+    }
+
+    @Test fun renewalFallbackUsesRecoveryOnlyWhileAndroidBlocksTheService() = runTest {
+        val f = Fixture(this)
+        f.app.restore(f.slack, alerts = true, push = PushState.VERIFIED)
+        assertTrue(f.app.pushWake())
+        f.app.pushState(PushState.UNAVAILABLE)
+        f.slack.rooms = listOf(dm.copy(unread = 1, latest = "144.0"))
+        f.slack.rows[dm.id] = listOf(row("144.0"))
+        assertTrue(f.app.pushWake())
+        assertTrue(f.notifications.isEmpty())
+        assertTrue(f.app.pushWake(recovery = true))
+        assertEquals(listOf(dm.id to row("144.0")), f.notifications)
+        f.app.serviceRunning(true)
+        runCurrent()
+        val checks = f.slack.checks
+        assertTrue(f.app.pushWake(recovery = true))
+        assertEquals(checks, f.slack.checks)
+        f.app.disableAlerts()
+        f.app.serviceRunning(false)
+        assertTrue(f.app.pushWake(recovery = true))
+        assertEquals(checks, f.slack.checks)
+    }
+
+    @Test fun rejectedPushPreservesAnExistingLiveListener() = runTest {
+        val f = Fixture(this)
+        f.start(alerts = true)
+        f.app.serviceRunning(true)
+        f.app.realTime(true)
+        f.app.pushState(PushState.TESTING)
+        f.app.pushState(PushState.SLACK_REJECTED)
+        assertTrue(f.screen.realTime && f.screen.liveInBackground && f.liveSetting)
+    }
+
+    @Test fun pushHintsHandleStaleCountsAndVerifyRepliesAgainstJoinedRooms() = runTest {
+        val f = Fixture(this)
+        f.app.restore(f.slack, alerts = true, push = PushState.VERIFIED)
+        assertNull(PushHint.parse("https://example.com", null))
+        assertNull(PushHint.parse(dm.id, "invalid")?.thread)
+        val dmHint = requireNotNull(PushHint.parse(dm.id, null))
+        val threadHint = requireNotNull(PushHint.parse(channel.id, "120.0"))
+        val unknown = requireNotNull(PushHint.parse("DUNKNOWN", null))
+        val reply = row("144.1", mention = true).copy(threadTs = "120.0")
+        f.slack.rooms = listOf(dm, channel) // The summary still says zero unread.
+        f.slack.rows[dm.id] = listOf(row("144.0"))
+        f.slack.threads["120.0"] = listOf(row("120.0", mention = true), reply)
+        val hints = listOf(unknown, dmHint, threadHint, dmHint)
+        assertTrue(f.app.pushWake(hints = hints))
+        assertEquals(listOf(dm.id), f.slack.requests.map { it.first })
+        assertEquals(listOf(dm.id to row("144.0"), channel.id to reply), f.notifications)
+        assertTrue(f.app.pushWake(hints = hints))
+        assertEquals(2, f.notifications.size)
+        f.slack.rooms = listOf(dm.copy(slackNotifyMode = NotifyMode.MUTED), channel)
+        f.slack.rows[dm.id] = listOf(row("145.0"))
+        assertTrue(f.app.pushWake(hints = listOf(dmHint)))
+        assertEquals(2, f.notifications.size)
+        assertEquals(2, f.slack.requests.size)
+    }
+
+    @Test fun delayedPushWakeCannotReplaceTheNextAccount() = runTest {
+        val f = Fixture(this)
+        val gate = CompletableDeferred<Unit>()
+        f.slack.accountGate = gate
+        f.app.restore(f.slack, alerts = true, push = PushState.VERIFIED)
+        val wake = backgroundScope.launch { f.app.pushWake() }
+        runCurrent()
+        assertEquals(1, f.slack.accountChecks)
+        val replacement = FakeSlack("U2")
+        f.app.restore(replacement, alerts = true, push = PushState.VERIFIED)
+        gate.complete(Unit)
+        runCurrent()
+        assertTrue(wake.isCompleted)
+        assertEquals(0, f.slack.checks)
+        assertNull(f.screen.account)
+        assertTrue(f.app.pushWake())
+        assertEquals("U2", f.screen.account?.userId)
+        assertTrue(f.notifications.isEmpty())
     }
 
     @Test fun pollingPausesWithoutForegroundOrServiceAndRestartsOnlyOnce() = runTest {

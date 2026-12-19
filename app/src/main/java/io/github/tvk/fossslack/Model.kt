@@ -96,6 +96,12 @@ internal interface Slack {
 
 class SlackError(val code: String, val retrySeconds: Int? = null) : Exception(code)
 
+enum class PushState {
+    OFF, TESTING, VERIFIED, UNAVAILABLE, REGISTRATION_FAILED, SLACK_REJECTED, TIMEOUT, FAILED;
+
+    val enabled get() = this == TESTING || this == VERIFIED
+}
+
 data class Screen(
     val account: Account? = null,
     val inbox: Inbox? = null,
@@ -118,14 +124,16 @@ data class Screen(
     val favorites: Set<String> = emptySet(),
     val favoriteOrder: List<String> = emptyList(),
     val realTime: Boolean = false,
+    val push: PushState = PushState.OFF,
     val connected: Boolean = false,
     val livePresence: Boolean? = null,
     /** A local request, independent of Slack's reported availability. */
     val keepActive: Boolean = false,
 )
 
-internal val Screen.needsService get() = alerts || keepActive
-internal val Screen.liveInBackground get() = (alerts && realTime) || keepActive
+internal val Screen.backgroundPolling get() = alerts && push != PushState.VERIFIED
+internal val Screen.needsService get() = backgroundPolling || keepActive
+internal val Screen.liveInBackground get() = (backgroundPolling && realTime) || keepActive
 
 // Prefer Slack's own live events while subscribed. The Web API also reports
 // manual Away and remains the fallback before hello and on unsupported workspaces.
@@ -162,6 +170,7 @@ interface Actions {
     fun setPresence(value: Presence)
     fun alerts(enabled: Boolean)
     fun realTime(enabled: Boolean) {}
+    fun cloudPush(enabled: Boolean) {}
     fun toggleFavorite(room: Room) {}
     fun setNotifyMode(room: Room, mode: NotifyMode?) {}
     fun moveFavorite(roomId: String, beforeId: String?) {}

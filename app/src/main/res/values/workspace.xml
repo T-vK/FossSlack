@@ -81,4 +81,17 @@
     <string name="ws_sign_out_question">Sign out of %1$s?</string>
     <string name="ws_sign_out_effect">FossSlack will stop checking for messages on this device.</string>
     <string name="ws_cancel">Cancel</string>
+    <string name="ws_push_title">Cloud messaging (FCM)</string>
+    <string name="ws_push_hint">Experimental. Slack gets a push token for this phone. Notifications pass through Google, even with microG. Background checks continue if the test fails.</string>
+    <string name="ws_push_testing">Waiting for a test notification. Background checks are on.</string>
+    <string name="ws_push_verified">Test notification received. Occasional checks catch up on missed messages.</string>
+    <string name="ws_push_unavailable">FCM is unavailable. Check Google Play services or cloud messaging in microG.</string>
+    <string name="ws_push_registration_failed">Couldn’t register this phone with FCM.</string>
+    <string name="ws_push_slack_rejected">Slack declined push registration.</string>
+    <string name="ws_push_timeout">The test notification didn’t arrive in time.</string>
+    <string name="ws_push_failed">Couldn’t verify push delivery.</string>
+    <string name="ws_push_fallback">%1$s Background checks continue.</string>
+    <string name="ws_push_retry">Test again</string>
+    <string name="ws_push_active">Active mode still keeps a Slack connection open and uses extra battery.</string>
+    <string name="ws_push_live_disabled">Turn off cloud messaging to use real-time alerts.</string>
 </resources>

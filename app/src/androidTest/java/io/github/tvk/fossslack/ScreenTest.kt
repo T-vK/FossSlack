@@ -43,6 +43,7 @@ class ScreenTest {
     private var interactions = 0
     private var statusLoads = 0
     private val presenceChoices = mutableListOf<Presence>()
+    private val pushChoices = mutableListOf<Boolean>()
     private var delayStatusSave = false
     private val recipients = mutableListOf<Contact>()
     private var sent = mutableListOf<String>()
@@ -106,6 +107,10 @@ class ScreenTest {
         override fun alerts(enabled: Boolean) { screen = screen.copy(alerts = enabled) }
         override fun realTime(enabled: Boolean) {
             screen = screen.copy(realTime = enabled, alerts = enabled || screen.alerts)
+        }
+        override fun cloudPush(enabled: Boolean) {
+            pushChoices.add(enabled)
+            screen = screen.copy(push = if (enabled) PushState.TESTING else PushState.OFF, realTime = false)
         }
         override fun dismissError() { screen = screen.copy(error = null) }
     }
@@ -666,6 +671,63 @@ class ScreenTest {
         ui.onNodeWithTag("confirm-logout").performClick()
         ui.runOnIdle { assertEquals(null, screen.account) }
         ui.onNodeWithTag("login").assertIsDisplayed()
+    }
+
+    @Test fun cloudMessagingIsOptInAndDisablesLiveAlertsDuringTestingAndAfterVerification() {
+        show()
+        ui.onNodeWithTag("more").performClick()
+        ui.onNodeWithTag("account").performClick()
+        val cloud = ui.onNodeWithTag("cloud-push")
+        val status = ui.onNodeWithTag("cloud-push-state")
+        val live = ui.onNodeWithTag("real-time")
+        cloud.assertDoesNotExist()
+        ui.onNodeWithTag("alerts").performScrollTo().performClick()
+        cloud.performScrollTo().assertIsOff().assertTextContains(ui.activity.getString(R.string.ws_push_hint))
+        status.assertDoesNotExist()
+        ui.runOnIdle { assertTrue(pushChoices.isEmpty()) }
+        live.performScrollTo().performClick().assertIsOn()
+        cloud.performScrollTo().performClick().assertIsOn()
+        live.assertIsOff().assertIsNotEnabled()
+        status.performScrollTo().assertTextContains(ui.activity.getString(R.string.ws_push_testing))
+        ui.runOnIdle { screen = screen.copy(push = PushState.VERIFIED, keepActive = true) }
+        status.assertTextContains(ui.activity.getString(R.string.ws_push_verified))
+        ui.onNodeWithText(ui.activity.getString(R.string.ws_push_active)).performScrollTo().assertIsDisplayed()
+        ui.onNodeWithTag("cloud-push-retry").assertDoesNotExist()
+        live.assertIsNotEnabled()
+        cloud.performScrollTo().assertIsOn().performClick().assertIsOff()
+        status.assertDoesNotExist()
+        live.assertIsEnabled()
+        ui.onNodeWithTag("alerts").performScrollTo().assertIsOn().performClick()
+        cloud.assertDoesNotExist()
+        ui.runOnIdle { assertEquals(listOf(true, false), pushChoices) }
+    }
+
+    @Test fun cloudMessagingFailuresExplainPollingFallbackAndAllowRetryOrCancellation() {
+        show(workspace.copy(alerts = true))
+        ui.onNodeWithTag("more").performClick()
+        ui.onNodeWithTag("account").performClick()
+        val cloud = ui.onNodeWithTag("cloud-push")
+        cloud.performScrollTo().performClick()
+        for ((failure, reason) in listOf(
+            PushState.UNAVAILABLE to R.string.ws_push_unavailable,
+            PushState.REGISTRATION_FAILED to R.string.ws_push_registration_failed,
+            PushState.SLACK_REJECTED to R.string.ws_push_slack_rejected,
+            PushState.TIMEOUT to R.string.ws_push_timeout,
+            PushState.FAILED to R.string.ws_push_failed,
+        )) {
+            ui.runOnIdle { screen = screen.copy(push = failure) }
+            val fallback = ui.activity.getString(R.string.ws_push_fallback, ui.activity.getString(reason))
+            ui.onNodeWithTag("cloud-push-state").performScrollTo().assertTextContains(fallback)
+            cloud.assertIsOff()
+            ui.onNodeWithTag("alerts").assertIsOn()
+            ui.onNodeWithTag("real-time").assertIsEnabled()
+            ui.onNodeWithTag("cloud-push-retry").performScrollTo().performClick()
+            cloud.assertIsOn()
+            ui.onNodeWithTag("cloud-push-retry").assertDoesNotExist()
+        }
+        cloud.performScrollTo().performClick().assertIsOff()
+        ui.onNodeWithTag("cloud-push-state").assertDoesNotExist()
+        ui.runOnIdle { assertEquals(List(6) { true } + false, pushChoices) }
     }
 
     @Test fun realTimeSettingsShowConnectionStateOnlyWhenEnabled() {

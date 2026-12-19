@@ -35,6 +35,12 @@ internal const val CONNECTION_ALERT_ID = 3
 private const val CONNECTION_CHANNEL = "connection"
 private const val FLAGS = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
 
+internal fun Context.canShowMessages(): Boolean {
+    val manager = getSystemService(NotificationManager::class.java) ?: return false
+    return manager.areNotificationsEnabled() &&
+        manager.getNotificationChannel(ALERT_CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
+}
+
 internal fun Context.canShowListener(): Boolean {
     val manager = getSystemService(NotificationManager::class.java) ?: return false
     return manager.areNotificationsEnabled() &&
@@ -77,13 +83,18 @@ class AlertService : Service() {
         }
         if (intent?.action == AUTO) controller.stopActive()
         val state = controller.state.value
-        if (!state.needsService && !state.checkingLogin) {
+        if (!state.needsService && (!state.checkingLogin || state.push == PushState.VERIFIED)) {
             stopSelf()
             return START_NOT_STICKY
         }
         if (!registered) {
             registered = true
             controller.serviceRunning(true)
+            scope.launch {
+                controller.state.map { it.backgroundPolling && !it.push.enabled }.distinctUntilChanged().collect {
+                    if (it) (application as FossSlackApp).pushJobs.recovery(false)
+                }
+            }
             scope.launch {
                 controller.state.map { it.liveInBackground }.distinctUntilChanged().collectLatest { live ->
                     if (live) keepListening()
@@ -106,7 +117,7 @@ class AlertService : Service() {
             }
             scope.launch {
                 // A sticky restart can precede restoration of the signed-in workspace.
-                controller.state.first { !it.checkingLogin && !it.needsService }
+                controller.state.first { !it.needsService && (!it.checkingLogin || it.push == PushState.VERIFIED) }
                 stopSelf()
             }
         }

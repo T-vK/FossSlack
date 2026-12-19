@@ -77,3 +77,11 @@ adb shell am instrument -w -e liveProvider true \
 ```
 
 [Use the in-app test](ANDROID_PUSH.md) with a signed-in test workspace to verify Slack delivery separately.
+
+For a live diagnostic, use a disposable signed-in debug installation with background alerts disabled. The following test contacts Slack and attempts to remove the test registration afterward. It reports the failing method and Slack error code. It intentionally fails if Slack rejects registration. It is skipped in CI.
+
+```sh
+adb shell am instrument -w -e liveSlack true \
+  -e class io.github.tvk.fossslack.LiveRegistrationCheck \
+  io.github.tvk.fossslack.debug.test/androidx.test.runner.AndroidJUnitRunner
+```

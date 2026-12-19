@@ -37,6 +37,7 @@ internal fun CloudPushSettings(state: Screen, actions: Actions) {
         PushState.UNAVAILABLE -> R.string.ws_push_unavailable
         PushState.REGISTRATION_FAILED -> R.string.ws_push_registration_failed
         PushState.SLACK_REJECTED -> R.string.ws_push_slack_rejected
+        PushState.SESSION_UNSUPPORTED -> R.string.ws_push_session
         PushState.TIMEOUT -> R.string.ws_push_timeout
         PushState.FAILED -> R.string.ws_push_failed
     }
@@ -48,7 +49,7 @@ internal fun CloudPushSettings(state: Screen, actions: Actions) {
             style = MaterialTheme.typography.bodyMedium,
             color = if (push.enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
         )
-        if (!push.enabled) {
+        if (!push.enabled && push != PushState.SESSION_UNSUPPORTED) {
             TextButton(onClick = { actions.cloudPush(true) }, modifier = Modifier.testTag("cloud-push-retry")) {
                 Text(stringResource(R.string.ws_push_retry))
             }

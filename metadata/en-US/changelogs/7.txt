@@ -1,0 +1,2 @@
+Slack rejected cloud messaging for the web sign-in used by FossSlack during live testing. The app now explains this before you try it and identifies this specific refusal without suggesting a retry.
+Use Account and alerts → Real-time alerts for a continuous Slack connection. Regular background checks also remain available. Neither requires Google services.

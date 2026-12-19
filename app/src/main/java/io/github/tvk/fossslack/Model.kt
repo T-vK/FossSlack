@@ -97,7 +97,7 @@ internal interface Slack {
 class SlackError(val code: String, val retrySeconds: Int? = null) : Exception(code)
 
 enum class PushState {
-    OFF, TESTING, VERIFIED, UNAVAILABLE, REGISTRATION_FAILED, SLACK_REJECTED, TIMEOUT, FAILED;
+    OFF, TESTING, VERIFIED, UNAVAILABLE, REGISTRATION_FAILED, SLACK_REJECTED, SESSION_UNSUPPORTED, TIMEOUT, FAILED;
 
     val enabled get() = this == TESTING || this == VERIFIED
 }

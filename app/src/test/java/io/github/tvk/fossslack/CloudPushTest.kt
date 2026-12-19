@@ -178,6 +178,14 @@ class CloudPushTest {
         offline.assertInactive(PushState.FAILED)
     }
 
+    @Test fun unsupportedWebSessionIsDifferentFromAProviderOrConnectivityFailure() = runTest {
+        val f = Fixture(this)
+        f.beforeResponse = { if (it == "push.add") throw SlackError("not_allowed_token_type") }
+        f.start()
+        f.assertInactive(PushState.SESSION_UNSUPPORTED)
+        assertEquals(listOf("push.add", "push.remove"), f.methods)
+    }
+
     @Test fun cancellationAndImmediateRetryCannotReuseTheOldCallback() = runTest {
         val f = Fixture(this)
         val gate = CompletableDeferred<Unit>()

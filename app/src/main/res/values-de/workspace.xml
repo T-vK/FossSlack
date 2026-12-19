@@ -82,12 +82,13 @@
     <string name="ws_sign_out_effect">FossSlack ruft auf diesem Gerät keine neuen Nachrichten mehr ab.</string>
     <string name="ws_cancel">Abbrechen</string>
     <string name="ws_push_title">Cloud Messaging (FCM)</string>
-    <string name="ws_push_hint">Experimentell. Slack erhält ein Push-Token für dieses Gerät. Benachrichtigungen laufen auch mit microG über Google. Bei einem fehlgeschlagenen Test laufen die Hintergrundabfragen weiter.</string>
+    <string name="ws_push_hint">Im Test lehnte Slack die Push-Registrierung nach der Web-Anmeldung ab. Wenn du es ausprobierst, fordert FossSlack auch mit microG ein Push-Token bei Google an und sendet es an Slack.</string>
     <string name="ws_push_testing">Warten auf die Testbenachrichtigung. Hintergrundabfragen sind aktiv.</string>
     <string name="ws_push_verified">Testbenachrichtigung erhalten. Gelegentliche Abfragen holen verpasste Nachrichten nach.</string>
     <string name="ws_push_unavailable">FCM ist nicht verfügbar. Prüfe die Google Play-Dienste oder Cloud Messaging in microG.</string>
     <string name="ws_push_registration_failed">Dieses Gerät konnte nicht bei FCM registriert werden.</string>
-    <string name="ws_push_slack_rejected">Slack hat die Push-Registrierung abgelehnt.</string>
+    <string name="ws_push_session">Slack erlaubt Push bei dieser Art der Anmeldung nicht. Aktiviere unten Echtzeitbenachrichtigungen für eine schnelle Zustellung.</string>
+    <string name="ws_push_slack_rejected">Slack hat die Push-Registrierung abgelehnt. Du kannst Echtzeitbenachrichtigungen ohne FCM nutzen.</string>
     <string name="ws_push_timeout">Die Testbenachrichtigung ist nicht rechtzeitig angekommen.</string>
     <string name="ws_push_failed">Die Push-Zustellung konnte nicht bestätigt werden.</string>
     <string name="ws_push_fallback">%1$s Die Hintergrundabfragen laufen weiter.</string>

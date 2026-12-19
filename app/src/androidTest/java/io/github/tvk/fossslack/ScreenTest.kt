@@ -730,6 +730,18 @@ class ScreenTest {
         ui.runOnIdle { assertEquals(List(6) { true } + false, pushChoices) }
     }
 
+    @Test fun unsupportedWebSessionKeepsListenerAndDoesNotSuggestRetry() {
+        show(workspace.copy(alerts = true, push = PushState.SESSION_UNSUPPORTED))
+        ui.onNodeWithTag("more").performClick()
+        ui.onNodeWithTag("account").performClick()
+        val message = ui.activity.getString(R.string.ws_push_fallback, ui.activity.getString(R.string.ws_push_session))
+        ui.onNodeWithTag("cloud-push-state").performScrollTo().assertTextContains(message)
+        ui.onNodeWithTag("cloud-push-retry").assertDoesNotExist()
+        ui.onNodeWithTag("cloud-push").assertIsOff()
+        ui.onNodeWithTag("alerts").assertIsOn()
+        ui.onNodeWithTag("real-time").assertIsEnabled()
+    }
+
     @Test fun realTimeSettingsShowConnectionStateOnlyWhenEnabled() {
         show()
         ui.onNodeWithTag("more").performClick()

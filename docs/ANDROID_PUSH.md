@@ -1,12 +1,14 @@
 # Can FossSlack use Slack’s Android push notifications?
 
-FossSlack 0.1.5 includes **experimental, opt-in cloud messaging**. It uses the installed Google Play services or microG and Slack’s Android push API. It needs no separate server, bundled Firebase SDK, Slack app installation or change to the sign-in flow. The API is undocumented and availability varies by device and workspace.
+**Slack rejected the web session in a live registration test.** Its `push.add` method returned `not_allowed_token_type`. Changing battery settings or replacing Play services with microG cannot change the Slack session type. Use **Real-time alerts** for a continuous connection or leave **Background alerts** on for polling.
+
+FossSlack includes **experimental, opt-in cloud messaging**. It uses the installed Google Play services or microG and Slack’s Android push API. It needs no separate server, bundled Firebase SDK, Slack app installation or change to the sign-in flow. The API is undocumented and availability varies by device and workspace.
 
 ## Try it on your phone
 
 1. Choose **Auto** availability. In microG, enable device registration and cloud messaging if you want to use FCM.
 2. Open **⋮ → Account and alerts**. Enable **Background alerts** and then **Cloud messaging (FCM)**. This replaces Real-time alerts only after the test succeeds. Your current listener stays on during setup.
-3. Wait for **Test notification received**. This means the app received a test for this workspace from the expected sender and Slack accepted the acknowledgement. If setup fails, leave polling on or use **Test again**. Turn cloud messaging off to select Real-time alerts.
+3. Wait for **Test notification received**. This means the app received a test for this workspace from the expected sender and Slack accepted the acknowledgement. If Slack rejects the sign-in type, keep polling or enable Real-time alerts. For a temporary failure, use **Test again**. Turn cloud messaging off to select Real-time alerts.
 4. For a real message check, put the phone to sleep and have another account send a DM. Check Slack’s mobile notification settings and any notification schedule. A test push can succeed even when Slack suppresses an ordinary message.
 
 **Privacy.** Slack receives a token for the installation, a random device identifier, the FossSlack client description and work profile information. Google can process Slack’s notification payload, which may contain message details. The Android receiver checks the protected sender permission, sender number and workspace. Validated channel and thread identifiers can prioritize a joined conversation before the unread count updates. Alerts are built from Slack’s authenticated inbox and history. The app keeps the registration encrypted under Android Keystore and separate from saved sign-in entries. Disabling alerts, switching accounts or signing out discards it locally and attempts to deregister the old destination. Network or session errors may prevent remote cleanup.
@@ -35,7 +37,11 @@ This is a static inspection of `com.Slack` 26.12.30.0 (version code 90016512), o
 
 ## What was verified
 
-On an isolated Android 14 emulator, Google Play services 23.18.18 returned a real token for the FossSlack debug package with Slack’s sender number. An Android journey using a simulated provider and Slack API verified the receiver, test acknowledgement, foreground-service shutdown, job scheduling, authenticated message selection and duplicate suppression. These tests do not establish that Slack accepts a particular web session or that delivery works on microG. Check the in-app test result on each device.
+Google Play services 23.18.18 on Android 14 and 26.11.36 on Android 17 returned real tokens for the FossSlack debug package with Slack’s sender number. On Android 17, we signed in to a test workspace with the published 0.1.5 APK. Slack declined registration, and the background listener stayed active. An isolated diagnostic using the same login flow confirmed the error code at `push.add`, before `push.test`. No Slack push was delivered. This result applies to the tested web session. We did not test a microG device.
+
+**Live fallback test.** With the Android 17 emulator screen asleep, Slack posted a scheduled mention in a private channel containing only the test user. The signed 0.1.5 build displayed a matching Android notification through its existing polling listener. We verified the message in Slack and archived the channel. This was a real polling delivery.
+
+An Android journey using a simulated provider and Slack API verified the receiver, test acknowledgement, foreground-service shutdown, job scheduling, authenticated message selection and duplicate suppression. That exercise used synthetic events.
 
 ## What microG changes
 

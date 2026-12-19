@@ -126,7 +126,11 @@ internal class CloudPush(
             clearRegistration()
             val transient = e is SlackError && (e.code in setOf("offline", "ratelimited", "invalid_response") ||
                 e.code.startsWith("http_5"))
-            publish(if (transient) PushState.FAILED else failure)
+            publish(when {
+                e is SlackError && e.code == "not_allowed_token_type" -> PushState.SESSION_UNSUPPORTED
+                transient -> PushState.FAILED
+                else -> failure
+            })
         }
     }
 

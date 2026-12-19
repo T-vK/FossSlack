@@ -1,14 +1,22 @@
 # Can FossSlack use Slack’s Android push notifications?
 
-**There is no documented way to register a FossSlack installation for Slack’s mobile pushes using a Slack web session.** FossSlack connects directly to Slack and works without a separate server. Installing Google Play services or enabling cloud messaging in microG does not change the delivery mode.
+**Slack’s Android app registers for push with `push.add`. Whether this works with FossSlack’s web session and independently signed app is untested.** FossSlack currently uses a direct Slack connection and polling. Installing Google Play services or enabling cloud messaging in microG does not change the delivery mode.
 
-## What the official app does
+## What the Android APK shows
 
-1. Slack [lists Firebase Messaging in its Android libraries](https://slack.com/libs/android) and [requires Google Play services for Android notifications](https://slack.com/help/articles/360001559367-Troubleshoot-Slack-notifications). In the [FCM architecture](https://firebase.google.com/docs/cloud-messaging/fcm-architecture), an installation registers with Firebase Cloud Messaging and receives a token. The app’s backend needs to associate that destination with the right recipient.
-2. Slack describes [its server-side notification pipeline](https://slack.engineering/tracing-notifications/). Slack processes events, queues notifications and routes them through its push service. The phone can receive a push without each app maintaining its own Slack connection.
-3. [FCM ties a registration to authorized senders](https://firebase.google.com/docs/cloud-messaging/error-codes#rest). A token for FossSlack’s own Firebase project would not make Slack’s backend send to that installation. A successful Slack web login identifies the user but does not establish that association.
+This is a static inspection of `com.Slack` 26.12.30.0 (version code 90016512), obtained from [APKPure](https://apkpure.net/slack/com.Slack/download). Android’s `apksigner` verified the base APK’s v3 signature. The signing certificate matches [Slack’s published fingerprints](https://slack.com/.well-known/assetlinks.json) for `com.Slack`. The base APK’s SHA-256 was `2a570d3c057760b210d8c5d76e266d35146c20ae8ad4030dfaf83bfbc09e2662`.
 
-The [public Slack methods](https://docs.slack.dev/reference/methods/) reviewed for this release did not expose a third-party registration flow. Slack’s [browser notification instructions](https://slack.com/help/articles/360001559367-Troubleshoot-Slack-notifications) also require the workspace to be open. The official client’s exact private registration request, payload and device checks have not been verified.
+1. **Get a delivery address.** The manifest assigns Firebase messaging events to `SlackFirebaseMessagingService`. Its `onNewToken` callback passes the Firebase Cloud Messaging (FCM) token to `PushTokenUpdaterImpl`, which stores it and schedules registration per workspace.
+2. **Associate the phone with a workspace.** `AuthedPushApiImpl.pushAdd` fetches the workspace’s Slack token. The `PushApi.add` interface declares a form-encoded POST to `push.add` with separate Slack and Firebase tokens (`token` and `push_token`). The client also supplies an app identifier, device ID, user-agent description, notification settings, payload version and work profile information.
+3. **Check delivery.** The app’s diagnostics distinguish a failed `push.add`, a failed `push.test` and a successful `push.test` with no message received within ten seconds. The receiving service reads the workspace and test ID and initiates an acknowledgement through `push.ack`. The API also declares `push.remove` for deregistration.
+
+## Can Slack tell which app is registering?
+
+**At Slack**, the registration form contains a client identifier and description. Neither proves which APK made the request. The inspected form has no explicit signing certificate or Play Integrity field. Slack issued the user session and could distinguish web sessions from native sessions on its servers. Static inspection cannot tell us whether Slack applies that check, accepts a web session for this method or performs additional checks outside the form. The [public method directory](https://docs.slack.dev/reference/methods/) does not specify a third-party registration contract.
+
+**At Google**, the [Firebase Installations SDK](https://github.com/firebase/firebase-android-sdk/blob/main/firebase-installations/src/main/java/com/google/firebase/installations/remote/FirebaseInstallationServiceClient.java#L443-L456) sends the Android package name and signing certificate fingerprint to Firebase. The same headers appear in the APK’s `FirebaseInstallationServiceClient`. Google supports [optional Android app restrictions](https://docs.cloud.google.com/docs/authentication/api-keys#android). The APK does not reveal Slack’s server-side configuration. [FCM also checks the sender](https://firebase.google.com/docs/cloud-messaging/error-codes#rest). A registration tied only to FossSlack’s own Firebase project would give Slack’s sender a `SENDER_ID_MISMATCH` error.
+
+**What would settle it?** A server-free implementation needs an FCM registration that Slack’s [push service](https://slack.engineering/tracing-notifications/) is authorized to address. On an independently signed FossSlack build, verify workspace registration and receipt of a matching test push with the Slack socket and polling stopped. Repeat with Play services and microG, then check token renewal and removal on sign-out. Until those checks pass, keep the direct connection and polling available. No live registration or delivery test was performed during this APK inspection.
 
 ## What microG changes
 

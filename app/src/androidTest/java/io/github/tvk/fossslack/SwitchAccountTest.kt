@@ -60,6 +60,7 @@ class SwitchAccountTest {
             }
             // An empty picker must still offer a blank form.
             ui.onNodeWithTag("switch-account").performScrollTo().performClick()
+            awaitTag("profile-add-account")
             ui.onNodeWithTag("profile-add-account").performClick()
             awaitTag("workspace")
             for (tag in listOf("workspace", "login-email", "login-password")) {

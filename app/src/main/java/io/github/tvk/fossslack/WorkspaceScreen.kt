@@ -351,23 +351,54 @@ private fun ProfileMenu(
 @Composable
 private fun ProfileAccountPicker(actions: Actions, dismiss: () -> Unit) {
     var expanded by remember { mutableStateOf(false) }
-    var accounts by remember { mutableStateOf<List<SavedAccount>?>(null) }
+    var accounts by remember { mutableStateOf(emptyList<SavedAccount>()) }
     var removing by remember { mutableStateOf<SavedAccount?>(null) }
     var unavailable by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    var deleteFailed by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val colors = MaterialTheme.colorScheme
 
-    // Request just the saved identities while the picker is in use, never their passwords.
-    LaunchedEffect(expanded) {
-        if (expanded) {
+    // Load only the index on demand. Wait for it before opening the popup so its first
+    // layout has all the rows and Add account cannot move underneath a tap.
+    var loading by remember { mutableStateOf(false) }
+    fun openPicker() {
+        if (loading || expanded) return
+        actions.userInteraction()
+        loading = true
+        unavailable = false
+        accounts = emptyList()
+        scope.launch {
             try {
                 accounts = actions.savedAccounts()
             } catch (_: Exception) {
                 ensureActive()
                 unavailable = true
+            } finally {
+                loading = false
             }
-        } else {
-            accounts = null
-            unavailable = false
+            expanded = true
+        }
+    }
+    fun cancelForget() {
+        removing = null
+        deleteFailed = false
+    }
+    fun forget(account: SavedAccount) {
+        if (deleting) return
+        deleting = true
+        deleteFailed = false
+        scope.launch {
+            try {
+                actions.forgetAccount(account.id)
+                accounts = accounts.filterNot { it.id == account.id }
+                cancelForget()
+            } catch (_: Exception) {
+                ensureActive()
+                deleteFailed = true
+            } finally {
+                deleting = false
+            }
         }
     }
     fun choose(id: String?) {
@@ -377,10 +408,9 @@ private fun ProfileAccountPicker(actions: Actions, dismiss: () -> Unit) {
     }
     Box {
         Row(
-            Modifier.fillMaxWidth().testTag("switch-account").clickable(role = Role.Button) {
-                actions.userInteraction()
-                expanded = true
-            }.heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+            Modifier.fillMaxWidth().testTag("switch-account")
+                .clickable(enabled = !loading, role = Role.Button, onClick = ::openPicker)
+                .heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(Icons.Rounded.SwitchAccount, null, tint = colors.primary)
@@ -388,41 +418,45 @@ private fun ProfileAccountPicker(actions: Actions, dismiss: () -> Unit) {
                 stringResource(R.string.login_switch_account), Modifier.weight(1f),
                 style = MaterialTheme.typography.titleMedium,
             )
-            Icon(if (expanded) Icons.Rounded.ArrowDropUp else Icons.Rounded.ArrowDropDown, null, tint = colors.primary)
+            if (loading) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            else Icon(if (expanded) Icons.Rounded.ArrowDropUp else Icons.Rounded.ArrowDropDown, null, tint = colors.primary)
         }
         DropdownMenu(
-            expanded = expanded, onDismissRequest = { expanded = false },
+            expanded = expanded,
+            onDismissRequest = {
+                if (!deleting) {
+                    if (removing != null) cancelForget() else expanded = false
+                }
+            },
             modifier = Modifier.widthIn(min = 288.dp, max = 344.dp).heightIn(max = 360.dp),
             containerColor = colors.surface, shape = RoundedCornerShape(16.dp),
         ) {
+            // Keep one popup through confirmation. Opening another window here can swallow
+            // the returning focus event or dismiss the menu on the same touch as Cancel.
+            val target = removing
+            if (target != null) {
+                ConfirmForgetAccount(target, deleting, deleteFailed, cancel = ::cancelForget, confirm = { forget(target) })
+                return@DropdownMenu
+            }
             when {
                 unavailable -> Text(
                     stringResource(R.string.login_accounts_unavailable), Modifier.padding(16.dp),
                     color = colors.error, style = MaterialTheme.typography.bodyMedium,
                 )
-                accounts == null -> Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                }
-                else -> accounts.orEmpty().forEach { account ->
+                else -> accounts.forEach { account ->
                     ProfileAccountRow(
                         account, signIn = { choose(account.id) },
-                        forget = { expanded = false; removing = account },
+                        forget = { removing = account },
                     )
                 }
             }
-            if (!accounts.isNullOrEmpty()) HorizontalDivider()
+            if (accounts.isNotEmpty()) HorizontalDivider()
             DropdownMenuItem(
                 modifier = Modifier.testTag("profile-add-account"),
                 leadingIcon = { Icon(Icons.Rounded.PersonAdd, null, tint = colors.primary) },
                 text = { Text(stringResource(R.string.ws_add_account), color = colors.primary) },
                 onClick = { choose(null) },
             )
-        }
-    }
-    removing?.let { account ->
-        ConfirmForgetAccount(account, actions) {
-            removing = null
-            expanded = true
         }
     }
 }
@@ -462,46 +496,25 @@ private fun ProfileAccountRow(account: SavedAccount, signIn: () -> Unit, forget:
 }
 
 @Composable
-private fun ConfirmForgetAccount(account: SavedAccount, actions: Actions, finish: () -> Unit) {
-    val scope = rememberCoroutineScope()
-    var deleting by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
-    AlertDialog(
-        onDismissRequest = { if (!deleting) finish() },
-        title = { Text(stringResource(R.string.login_forget_title)) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(stringResource(R.string.login_forget_explain, account.email, account.workspace))
-                if (failed) Text(stringResource(R.string.ws_forget_failed), color = MaterialTheme.colorScheme.error)
-            }
-        },
-        confirmButton = {
+private fun ConfirmForgetAccount(
+    account: SavedAccount, deleting: Boolean, failed: Boolean, cancel: () -> Unit, confirm: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(stringResource(R.string.login_forget_title), style = MaterialTheme.typography.titleMedium)
+        Text(
+            stringResource(R.string.login_forget_explain, account.email, account.workspace),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        if (failed) Text(stringResource(R.string.ws_forget_failed), color = colors.error)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = cancel, enabled = !deleting) { Text(stringResource(R.string.ws_cancel)) }
             TextButton(
-                enabled = !deleting,
-                modifier = Modifier.testTag("profile-confirm-forget"),
-                onClick = {
-                    deleting = true
-                    failed = false
-                    scope.launch {
-                        try {
-                            actions.forgetAccount(account.id)
-                        } catch (_: Exception) {
-                            ensureActive()
-                            deleting = false
-                            failed = true
-                            return@launch
-                        }
-                        finish()
-                    }
-                },
-            ) {
-                Text(stringResource(R.string.login_forget), color = MaterialTheme.colorScheme.error)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = finish, enabled = !deleting) { Text(stringResource(R.string.ws_cancel)) }
-        },
-    )
+                enabled = !deleting, modifier = Modifier.testTag("profile-confirm-forget"),
+                onClick = confirm, colors = ButtonDefaults.textButtonColors(contentColor = colors.error),
+            ) { Text(stringResource(R.string.login_forget)) }
+        }
+    }
 }
 
 @Composable

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="login_intro">Enter your workspace, email and password to sign in directly. For an email code or single sign-on, use Slack’s website.</string>
+    <string name="login_intro">Sign in here with your password and a verification code if Slack asks for one. For passwordless sign-in or single sign-on, use Slack’s website.</string>
     <string name="login_email">Email (optional)</string>
     <string name="login_email_invalid">Enter a valid email address.</string>
     <string name="login_password">Password (optional)</string>
@@ -26,7 +26,22 @@
     <string name="login_direct_failed">Couldn’t sign in directly</string>
     <string name="login_wrong_workspace">Check your workspace name or Slack URL.</string>
     <string name="login_invalid_auth">Slack didn’t accept these sign-in details. Check your email and password.</string>
-    <string name="login_web_required">This workspace requires sign-in on Slack’s website.</string>
+    <string name="login_web_required">Slack needs you to finish this sign-in on its website.</string>
     <string name="login_rate_limited">Slack has temporarily limited sign-in attempts. Please wait before trying again.</string>
     <string name="login_no_resend">If you continue on Slack’s website, FossSlack won’t send your password again.</string>
+    <string name="login_pin_title">Verify your sign-in</string>
+    <string name="login_pin_email">Enter the verification code Slack sent to your email.</string>
+    <string name="login_pin_sms">Enter the verification code Slack sent by text message.</string>
+    <string name="login_pin_app">Enter the current code from your authenticator app.</string>
+    <string name="login_pin_generic">Enter your Slack verification code.</string>
+    <string name="login_pin_label">Verification code</string>
+    <string name="login_pin_invalid">Slack didn’t accept that code. Check it and try again.</string>
+    <string name="login_verify">Verify</string>
+    <string name="login_unexpected">Slack didn’t complete this sign-in. You can try again or use Slack’s website.</string>
+    <string name="login_temporarily_unavailable">Slack sign-in is temporarily unavailable. Please try again later.</string>
+    <string name="login_password_reset">Slack requires a password reset. Continue on Slack’s website.</string>
+    <string name="login_setup_required">Slack requires you to set up two-factor authentication. Continue on Slack’s website.</string>
+    <string name="login_inactive">This account or workspace is inactive. Contact a workspace administrator.</string>
+    <string name="login_auth_failed">Slack couldn’t confirm the new session. Please sign in again.</string>
+    <string name="login_unknown_workspace">Slack couldn’t find this workspace. Check the URL.</string>
 </resources>

@@ -4,12 +4,14 @@ import java.io.IOException
 import kotlinx.coroutines.runBlocking
 import okhttp3.*
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.*
 import org.junit.Test
 
 class SlackPasswordLoginTest {
     private val details = LoginDetails("https://Test-Team.slack.com/", "tester+one@example.org", " a&=ß ")
-    private val lookup = """{"ok":true,"url":"https://test-team.slack.com/","team_id":"T123","sso":false,"sso_providers":[],"enterprise_mobile_device_check":false}"""
+    private val lookup = """{"ok":true,"url":"https://test-team.slack.com/","team_id":"T123","sso":false,"sso_required":"all","sso_type":"","sso_providers":[],"enterprise_mobile_device_check":false}"""
     private val response = """{"ok":true,"token":"xoxp-fixture1234"}"""
     private val requests = mutableListOf<Request>()
     private fun login(vararg replies: String, input: LoginDetails = details, status: Int = 200): Session {
@@ -65,9 +67,11 @@ class SlackPasswordLoginTest {
 
     @Test fun declinesPolicyChecksAndDifferentWorkspacesBeforeSendingAnyCredentials() {
         for (policy in listOf(lookup.replace("false", "true"), lookup.replace("[]", "[{}]"),
-            lookup.replace("false}", "true}"), lookup.replace("false}", "null}"))) {
+            lookup.replace("false}", "true}"))) {
             failure("web_signin_required", 1) { login(policy) }
         }
+        failure("invalid_response", 1) { login(lookup.replace("false}", "null}")) }
+        failure("invalid_response", 1) { login(lookup.replace("[]", "{}")) }
         for (bad in listOf(lookup.replace("test-team", "other"), lookup.replace("T123", "U123"))) {
             failure("wrong_workspace", 1) { login(bad) }
         }
@@ -75,14 +79,113 @@ class SlackPasswordLoginTest {
     }
 
     @Test fun noRetriesRedirectsOrLeakingServerMessagesOnFailure() {
-        failure("web_signin_required", 1) { login(lookup, status = 307) }
+        failure("invalid_response", 1) { login(lookup, status = 307) }
         failure("ratelimited", 1) { login(lookup, status = 429) }
         failure("offline", 1) { login() }
         failure("invalid_response", 1) { login("malformed") }
         failure("web_signin_required", 2) { login(lookup, """{"ok":false,"error":"challenge_required"}""") }
-        failure("web_signin_required", 2) { login(lookup, """{"ok":false,"error":"private data"}""") }
+        failure("invalid_response", 2) { login(lookup, """{"ok":false,"error":"private data"}""") }
         failure("invalid_auth", 2) { login(lookup, """{"ok":false,"error":"invalid_auth"}""") }
         failure("invalid_response", 2) { login(lookup, response.replace("xoxp-", "xoxc-")) }
-        failure("web_signin_required", 2) { login(lookup, """{"ok":true}""") }
+        failure("invalid_response", 2) { login(lookup, """{"ok":true}""") }
+    }
+
+    @Test fun siteRequirementIsNotAGenericErrorForEveryStep() {
+        failure("unavailable", 1) { login(lookup, status = 503) }
+        failure("invalid_response", 1) { login("""{"ok":false,"error":"invalid_auth"}""") }
+        failure("team_not_found", 1) { login("""{"ok":false,"error":"team_not_found"}""") }
+        failure("invalid_response", 1) { login("""{"ok":false,"error":"missing_pin_email"}""") }
+        for ((error, code) in mapOf(
+            "sso_nonra" to "web_signin_required", "sso_nonowner" to "web_signin_required",
+            "password_reset_required" to "password_reset_required",
+            "two_factor_setup_required" to "two_factor_setup_required",
+            "account_inactive" to "account_inactive", "invalid_credentials" to "invalid_auth",
+            "ratelimited" to "ratelimited", "unknown" to "invalid_response",
+        )) failure(code, 2) { login(lookup, """{"ok":false,"error":"$error"}""") }
+    }
+
+    @Test fun primaryCodeMethodComesFromThePasswordResponseOnly() {
+        for ((error, method) in mapOf(
+            "missing_pin_email" to PinMethod.EMAIL, "missing_pin" to PinMethod.AUTHENTICATOR,
+            "missing_pin_app_sms" to PinMethod.AUTHENTICATOR, "missing_pin_sms" to PinMethod.SMS,
+            "missing_pin_sms_app" to PinMethod.SMS, "missing_pin_sms_sms" to PinMethod.SMS,
+        )) {
+            requests.clear()
+            val challenge = assertThrows(PinChallenge::class.java) {
+                login(lookup, """{"ok":false,"error":"$error"}""")
+            }
+            assertEquals(2, requests.size)
+            assertEquals(method, challenge.method)
+            assertEquals("T123", challenge.teamId)
+            assertEquals(details.id, challenge.accountId)
+            assertEquals("verification_required", challenge.message)
+        }
+    }
+
+    @Test fun pinMustMatchTheOriginalAccountAndContainSixOrNineDigits() {
+        val auth = SlackPasswordLogin(OkHttpClient.Builder().addInterceptor { error("unexpected network request") }.build())
+        val challenge = PinChallenge(PinMethod.EMAIL, "T123", details.id)
+        for (different in listOf(
+            LoginDetails("other", details.email, details.password),
+            LoginDetails(details.workspace, "other@example.org", details.password),
+        )) {
+            failure("wrong_workspace", 0) { runBlocking { auth.verify(different, challenge, "001234") } }
+        }
+        for (invalid in listOf("", "12-345", "12345", "1234567", "ABCDE1", "12345678", "1234567890")) {
+            failure("invalid_pin", 0) { runBlocking { auth.verify(details, challenge, invalid) } }
+        }
+    }
+
+    @Test fun emailChallengeAndUserCorrectionProduceANativeSessionForPush() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val client = OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).addInterceptor { chain ->
+                val request = chain.request()
+                check(request.url.isHttps && request.url.host == "slack.com" && request.url.query == null)
+                chain.proceed(request.newBuilder().url(server.url(request.url.encodedPath)).build())
+            }.build()
+            val auth = SlackPasswordLogin(client)
+            fun enqueue(body: String) = server.enqueue(MockResponse().setBody(body))
+            enqueue(lookup)
+            enqueue("""{"ok":false,"error":"missing_pin_email"}""")
+            val challenge = try {
+                auth.signIn(details)
+                error("Expected a second step")
+            } catch (e: PinChallenge) { e }
+            assertEquals(2, server.requestCount)
+            enqueue("""{"ok":false,"error":"invalid_pin"}""")
+            try {
+                auth.verify(details, challenge, "000012")
+                fail("An incorrect code must never create a session")
+            } catch (e: SlackError) { assertEquals("invalid_pin", e.code) }
+            assertEquals(3, server.requestCount)
+            enqueue(response)
+            val session = auth.verify(details, challenge, "001234567")
+            assertTrue(session.isNative)
+            val rpc = SlackRpc(session, client)
+            enqueue("""{"ok":true,"team_id":"T123","user_id":"U123"}""")
+            assertEquals("U123", SlackClient(rpc).account().userId)
+            enqueue("""{"ok":true}""")
+            SlackPushApi(rpc).add("provider-fixture", "device", false)
+            assertEquals(6, server.requestCount)
+            assertEquals("/api/auth.findTeam", server.takeRequest().path)
+            val initial = server.takeRequest()
+            assertEquals("/api/auth.signin", initial.path)
+            val body = initial.body.readUtf8()
+            assertFalse(body.contains("pin="))
+            for (pin in listOf("000012", "001234567")) {
+                val retry = server.takeRequest()
+                assertEquals("/api/auth.signin", retry.path)
+                assertEquals("$body&pin=$pin", retry.body.readUtf8())
+                assertNull(retry.getHeader("Cookie"))
+            }
+            for (path in listOf("/api/auth.test", "/api/push.add")) {
+                val request = server.takeRequest()
+                assertEquals(path, request.path)
+                assertEquals("Bearer " + session.token, request.getHeader("Authorization"))
+                val form = request.body.readUtf8()
+                assertFalse(form.contains("pin=") || form.contains("password="))
+            }
+        }
     }
 }

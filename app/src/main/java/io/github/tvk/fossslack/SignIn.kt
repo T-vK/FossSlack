@@ -270,6 +270,21 @@ internal fun SignIn(
 }
 
 private class LoginFailure(val message: Int, val webDetails: LoginDetails)
+private class Verification(val details: LoginDetails, val save: Boolean, val challenge: PinChallenge)
+
+private fun loginError(code: String): Int = when (code) {
+    "offline" -> R.string.error_offline
+    "ratelimited" -> R.string.login_rate_limited
+    "wrong_workspace" -> R.string.login_wrong_workspace
+    "team_not_found" -> R.string.login_unknown_workspace
+    "invalid_auth" -> R.string.login_invalid_auth
+    "web_signin_required" -> R.string.login_web_required
+    "two_factor_setup_required" -> R.string.login_setup_required
+    "password_reset_required" -> R.string.login_password_reset
+    "account_inactive" -> R.string.login_inactive
+    "unavailable" -> R.string.login_temporarily_unavailable
+    else -> R.string.login_unexpected
+}
 
 /** One direct attempt per press. A web fallback is always a separate user choice. */
 @Composable
@@ -277,46 +292,73 @@ internal fun LoginEntry(
     accounts: List<SavedAccount>, load: (String) -> LoginDetails?, forget: (String) -> Unit,
     authenticated: suspend (Session, LoginDetails?) -> Int?, web: (LoginDetails, Boolean) -> Unit,
     passwordLogin: suspend (LoginDetails) -> Session = { SlackPasswordLogin().signIn(it) },
+    verifyPin: suspend (LoginDetails, PinChallenge, String) -> Session = { details, challenge, pin ->
+        SlackPasswordLogin().verify(details, challenge, pin)
+    },
 ) {
     val scope = rememberCoroutineScope()
     var pending by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<LoginFailure?>(null) }
-    if (pending) LinearProgressIndicator(Modifier.fillMaxWidth())
-    LoginForm(accounts, load = load, forget = forget, submitting = pending, submit = { details, save ->
-        if (pending || failure != null) return@LoginForm
-        if (details.password.isEmpty()) {
-            web(details, save)
-        } else {
-            pending = true
-            scope.launch {
-                val reason = try {
-                    val session = withContext(Dispatchers.IO) { passwordLogin(details) }
-                    authenticated(session, details.takeIf { save })
-                } catch (e: SlackError) {
-                    when (e.code) {
-                        "offline" -> R.string.error_offline
-                        "ratelimited" -> R.string.login_rate_limited
-                        "wrong_workspace" -> R.string.login_wrong_workspace
-                        "invalid_auth" -> R.string.login_invalid_auth
-                        "web_signin_required" -> R.string.login_web_required
-                        else -> R.string.login_direct_failed
-                    }
+    var resetPassword by remember { mutableIntStateOf(0) }
+    // Keep an incomplete login only in memory. It is never a session or a saved sign-in.
+    var verification by remember { mutableStateOf<Verification?>(null) }
+    var pinError by remember { mutableStateOf(false) }
+
+    fun attempt(details: LoginDetails, save: Boolean, login: suspend () -> Session) {
+        if (pending || failure != null) return
+        pending = true
+        pinError = false
+        scope.launch {
+            try {
+                val session = withContext(Dispatchers.IO) { login() }
+                verification = null
+                authenticated(session, details.takeIf { save })?.let {
+                    failure = LoginFailure(it, LoginDetails(details.workspace, details.email))
                 }
-                if (reason != null) {
-                    // Retain only the identity for an optional web attempt. Never replay a rejected password.
-                    failure = LoginFailure(reason, LoginDetails(details.workspace, details.email))
+            } catch (challenge: PinChallenge) {
+                verification = Verification(details, save, challenge)
+            } catch (e: SlackError) {
+                if (e.code == "invalid_pin" && verification != null) {
+                    pinError = true
+                } else {
+                    verification = null
+                    if (e.code == "invalid_auth") resetPassword++
+                    failure = LoginFailure(loginError(e.code), LoginDetails(details.workspace, details.email))
                 }
+            } finally {
                 pending = false
             }
         }
-    })
+    }
+
+    if (pending && verification == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+    LoginForm(accounts, load = load, forget = forget, submitting = pending, resetPassword = resetPassword,
+        submit = { details, save ->
+            if (pending || failure != null || verification != null) return@LoginForm
+            if (details.password.isEmpty()) web(details, save)
+            else attempt(details, save) { passwordLogin(details) }
+        },
+    )
+    verification?.let { step ->
+        VerificationDialog(
+            method = step.challenge.method, pending = pending, invalid = pinError,
+            submit = { pin ->
+                attempt(step.details, step.save) { verifyPin(step.details, step.challenge, pin) }
+            },
+            cancel = { verification = null },
+            web = {
+                verification = null
+                web(LoginDetails(step.details.workspace, step.details.email), false)
+            },
+        )
+    }
     failure?.let { problem ->
         AlertDialog(
             onDismissRequest = { failure = null },
             title = { Text(stringResource(R.string.login_direct_failed)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (problem.message != R.string.login_direct_failed) Text(stringResource(problem.message))
+                    Text(stringResource(problem.message))
                     Text(stringResource(R.string.login_no_resend))
                 }
             },

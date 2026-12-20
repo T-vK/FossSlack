@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="login_intro">Pour vous connecter directement, indiquez votre espace de travail, votre e-mail et votre mot de passe. Pour un code par e-mail ou une authentification unique, utilisez le site de Slack.</string>
+    <string name="login_intro">Connectez-vous ici avec votre mot de passe et, si nécessaire, un code de vérification. Pour une connexion sans mot de passe ou par authentification unique, utilisez le site de Slack.</string>
     <string name="login_email">E-mail (facultatif)</string>
     <string name="login_email_invalid">Saisissez une adresse e-mail valide.</string>
     <string name="login_password">Mot de passe (facultatif)</string>
@@ -26,7 +26,22 @@
     <string name="login_direct_failed">Échec de la connexion directe</string>
     <string name="login_wrong_workspace">Vérifiez le nom ou l’URL Slack de votre espace de travail.</string>
     <string name="login_invalid_auth">Slack a refusé ces identifiants. Vérifiez votre adresse e-mail et votre mot de passe.</string>
-    <string name="login_web_required">Cet espace de travail exige une connexion sur le site de Slack.</string>
+    <string name="login_web_required">Terminez cette connexion sur le site de Slack.</string>
     <string name="login_rate_limited">Slack limite temporairement les tentatives de connexion. Patientez avant de réessayer.</string>
     <string name="login_no_resend">Si vous continuez sur le site de Slack, FossSlack ne renverra pas votre mot de passe.</string>
+    <string name="login_pin_title">Confirmez votre connexion</string>
+    <string name="login_pin_email">Saisissez le code de vérification envoyé par Slack à votre adresse e-mail.</string>
+    <string name="login_pin_sms">Saisissez le code de vérification que Slack vous a envoyé par SMS.</string>
+    <string name="login_pin_app">Saisissez le code actuel de votre application d’authentification.</string>
+    <string name="login_pin_generic">Saisissez votre code de vérification Slack.</string>
+    <string name="login_pin_label">Code de vérification</string>
+    <string name="login_pin_invalid">Slack a refusé ce code. Vérifiez-le et réessayez.</string>
+    <string name="login_verify">Vérifier</string>
+    <string name="login_unexpected">Slack n’a pas pu établir la connexion. Réessayez ou utilisez le site de Slack.</string>
+    <string name="login_temporarily_unavailable">La connexion à Slack est temporairement indisponible. Réessayez plus tard.</string>
+    <string name="login_password_reset">Slack vous demande de réinitialiser votre mot de passe. Continuez sur le site de Slack.</string>
+    <string name="login_setup_required">Slack vous demande de configurer l’authentification à deux facteurs. Continuez sur le site de Slack.</string>
+    <string name="login_inactive">Ce compte ou cet espace de travail est inactif. Contactez un administrateur de l’espace de travail.</string>
+    <string name="login_auth_failed">Slack n’a pas pu confirmer la nouvelle session. Reconnectez-vous.</string>
+    <string name="login_unknown_workspace">Slack n’a pas trouvé cet espace de travail. Vérifiez l’URL.</string>
 </resources>

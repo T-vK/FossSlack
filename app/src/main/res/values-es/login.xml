@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="login_intro">Introduce tu espacio de trabajo, correo y contraseña para iniciar sesión directamente. Para usar un código por correo o el inicio de sesión único, usa el sitio web de Slack.</string>
+    <string name="login_intro">Inicia sesión aquí con tu contraseña y, si Slack lo pide, un código de verificación. Para acceder sin contraseña o mediante inicio de sesión único, usa el sitio web de Slack.</string>
     <string name="login_email">Correo electrónico (opcional)</string>
     <string name="login_email_invalid">Escribe una dirección de correo válida.</string>
     <string name="login_password">Contraseña (opcional)</string>
@@ -26,7 +26,22 @@
     <string name="login_direct_failed">No se pudo iniciar sesión directamente</string>
     <string name="login_wrong_workspace">Comprueba el nombre o la URL de Slack de tu espacio de trabajo.</string>
     <string name="login_invalid_auth">Slack ha rechazado los datos de acceso. Comprueba el correo y la contraseña.</string>
-    <string name="login_web_required">Este espacio requiere que inicies sesión en el sitio web de Slack.</string>
+    <string name="login_web_required">Completa este inicio de sesión en el sitio web de Slack.</string>
     <string name="login_rate_limited">Slack ha limitado temporalmente los intentos de inicio de sesión. Espera antes de volver a intentarlo.</string>
     <string name="login_no_resend">Si continúas en el sitio web de Slack, FossSlack no volverá a enviar tu contraseña.</string>
+    <string name="login_pin_title">Verifica el inicio de sesión</string>
+    <string name="login_pin_email">Introduce el código de verificación que Slack te ha enviado por correo electrónico.</string>
+    <string name="login_pin_sms">Introduce el código de verificación que Slack te ha enviado por SMS.</string>
+    <string name="login_pin_app">Introduce el código actual de tu aplicación de autenticación.</string>
+    <string name="login_pin_generic">Introduce tu código de verificación de Slack.</string>
+    <string name="login_pin_label">Código de verificación</string>
+    <string name="login_pin_invalid">Slack ha rechazado el código. Compruébalo y vuelve a intentarlo.</string>
+    <string name="login_verify">Verificar</string>
+    <string name="login_unexpected">Slack no ha podido completar el inicio de sesión. Vuelve a intentarlo o usa el sitio web de Slack.</string>
+    <string name="login_temporarily_unavailable">El inicio de sesión en Slack no está disponible temporalmente. Vuelve a intentarlo más tarde.</string>
+    <string name="login_password_reset">Slack te pide que restablezcas tu contraseña. Continúa en el sitio web de Slack.</string>
+    <string name="login_setup_required">Slack te pide que configures la autenticación de dos factores. Continúa en el sitio web de Slack.</string>
+    <string name="login_inactive">Esta cuenta o este espacio de trabajo está inactivo. Contacta con un administrador del espacio de trabajo.</string>
+    <string name="login_auth_failed">Slack no ha podido confirmar la nueva sesión. Vuelve a iniciar sesión.</string>
+    <string name="login_unknown_workspace">Slack no ha encontrado este espacio de trabajo. Comprueba la URL.</string>
 </resources>

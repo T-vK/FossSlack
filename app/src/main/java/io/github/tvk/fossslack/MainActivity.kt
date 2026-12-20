@@ -149,7 +149,12 @@ class FossSlackApp : Application() {
             client.account()
             currentCoroutineContext().ensureActive()
         } catch (e: SlackError) {
-            return if (e.code == "offline") R.string.error_offline else R.string.error_workspace
+            return when (e.code) {
+                "offline" -> R.string.error_offline
+                "ratelimited" -> R.string.login_rate_limited
+                "wrong_workspace" -> R.string.login_wrong_workspace
+                else -> R.string.login_auth_failed
+            }
         }
         try {
             store.save(session)

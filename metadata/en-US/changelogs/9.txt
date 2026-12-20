@@ -1,0 +1,3 @@
+• Enter verification codes from email, SMS or your authenticator directly after password sign-in. This keeps the session eligible for cloud messaging.
+• Fix a misleading website requirement shown for unrelated Slack errors. Sign-in now distinguishes account, workspace and temporary service errors.
+• Correct a rejected saved password without retyping the workspace and email. Verification codes are never saved.

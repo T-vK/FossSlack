@@ -36,8 +36,9 @@ FossSlack requires Android 8 or later and a current Android System WebView. Slac
 
 1. Tap **Sign in with Slack**. For cloud messaging, enter your workspace, email and password on the same screen and use **Sign in with password**. Existing web sessions stay signed in after an upgrade. To change one to a password session, use **⋮ → Switch account** and sign in again.
 2. To remember an account, select the save checkbox before continuing. Saving starts off. You can save the workspace and email without supplying a password.
-3. For email codes, single sign-on or additional verification, choose **Use Slack’s website**. FossSlack can fill the workspace and email. Complete any password, CAPTCHA or verification prompt on Slack’s page. FossSlack declines optional cookies on recognized banners and handles Slack’s browser handoff.
-4. FossSlack checks the session with Slack before opening the inbox. No bot, manually copied token, developer console or separate server is needed.
+3. If Slack asks for a code after your password, enter the code from your email, text message or authenticator app and tap **Verify**. You can paste a six-digit code or use a nine-digit recovery code. A rejected code can be replaced without starting over. FossSlack never saves verification codes.
+4. For passwordless sign-in or single sign-on, choose **Use Slack’s website**. FossSlack can fill the workspace and email. Complete any password, CAPTCHA or verification prompt on Slack’s page. FossSlack declines optional cookies on recognized banners and handles Slack’s browser handoff.
+5. FossSlack checks the session with Slack before opening the inbox. No bot, manually copied token, developer console or separate server is needed.
 
 ### Switch accounts
 
@@ -97,7 +98,7 @@ After a reboot, unlock the phone once so FossSlack can access its encrypted sess
 
 ## Privacy
 
-Direct sign-in sends the password over HTTPS to Slack after confirming the workspace. Choosing the website skips the password from the app form. When you opt in to saving, it stores the details you entered in the native form after a successful login. Saved entries and the active workspace session are encrypted separately using Android Keystore keys. The app clears WebView cookies and web storage when sign-in ends. API requests go directly to Slack.
+Direct sign-in sends the password over HTTPS to Slack after confirming the workspace. If Slack requests verification, tapping **Verify** submits the password together with the code to Slack. Choosing the website skips the password from the app form. When you opt in to saving, it stores the details you entered in the native form after a successful login. Saved entries and the active workspace session are encrypted separately using Android Keystore keys. The app clears WebView cookies and web storage when sign-in ends. API requests go directly to Slack.
 
 **Anyone who can open FossSlack on your unlocked phone can use a saved sign-in.** Saved accounts survive sign-out. Use **Saved accounts → Forget** to remove an entry, or leave saving off on a shared device. FossSlack does not collect credentials typed directly into the web page.
 

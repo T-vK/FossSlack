@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="login_intro">Gib Workspace, E-Mail-Adresse und Passwort ein, um dich direkt anzumelden. Für E-Mail-Code oder Single Sign-on nutze die Slack-Website.</string>
+    <string name="login_intro">Melde dich hier mit deinem Passwort an und gib bei Bedarf den Bestätigungscode ein. Für die Anmeldung ohne Passwort oder per Single Sign-on nutze die Slack-Website.</string>
     <string name="login_email">E-Mail-Adresse (optional)</string>
     <string name="login_email_invalid">Gib eine gültige E-Mail-Adresse ein.</string>
     <string name="login_password">Passwort (optional)</string>
@@ -26,7 +26,22 @@
     <string name="login_direct_failed">Direkte Anmeldung fehlgeschlagen</string>
     <string name="login_wrong_workspace">Überprüfe den Namen oder die Slack-URL deines Workspace.</string>
     <string name="login_invalid_auth">Slack hat diese Anmeldedaten abgelehnt. Überprüfe E-Mail-Adresse und Passwort.</string>
-    <string name="login_web_required">Dieser Workspace erfordert die Anmeldung über die Slack-Website.</string>
+    <string name="login_web_required">Schließe diese Anmeldung auf der Slack-Website ab.</string>
     <string name="login_rate_limited">Slack hat die Zahl der Anmeldeversuche vorübergehend begrenzt. Bitte warte vor dem nächsten Versuch.</string>
     <string name="login_no_resend">Wenn du auf der Slack-Website fortfährst, sendet FossSlack dein Passwort nicht erneut.</string>
+    <string name="login_pin_title">Anmeldung bestätigen</string>
+    <string name="login_pin_email">Gib den Bestätigungscode ein, den Slack dir per E-Mail geschickt hat.</string>
+    <string name="login_pin_sms">Gib den Bestätigungscode ein, den Slack dir per SMS geschickt hat.</string>
+    <string name="login_pin_app">Gib den aktuellen Code aus deiner Authentifizierungs-App ein.</string>
+    <string name="login_pin_generic">Gib deinen Slack-Bestätigungscode ein.</string>
+    <string name="login_pin_label">Bestätigungscode</string>
+    <string name="login_pin_invalid">Slack hat den Code abgelehnt. Überprüfe ihn und versuche es erneut.</string>
+    <string name="login_verify">Bestätigen</string>
+    <string name="login_unexpected">Slack konnte die Anmeldung nicht abschließen. Versuche es erneut oder nutze die Slack-Website.</string>
+    <string name="login_temporarily_unavailable">Die Anmeldung bei Slack ist vorübergehend nicht möglich. Bitte versuche es später erneut.</string>
+    <string name="login_password_reset">Slack verlangt, dass du dein Passwort zurücksetzt. Fahre auf der Slack-Website fort.</string>
+    <string name="login_setup_required">Slack verlangt, dass du die Zwei-Faktor-Authentifizierung einrichtest. Fahre auf der Slack-Website fort.</string>
+    <string name="login_inactive">Dieses Konto oder dieser Workspace ist inaktiv. Wende dich an einen Workspace-Administrator.</string>
+    <string name="login_auth_failed">Slack konnte die neue Sitzung nicht bestätigen. Bitte melde dich erneut an.</string>
+    <string name="login_unknown_workspace">Slack konnte diesen Workspace nicht finden. Überprüfe die URL.</string>
 </resources>

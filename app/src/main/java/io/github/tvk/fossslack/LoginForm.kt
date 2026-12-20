@@ -30,14 +30,14 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun LoginForm(
     accounts: List<SavedAccount>, submit: (LoginDetails, Boolean) -> Unit, load: (String) -> LoginDetails?,
-    forget: (String) -> Unit, modifier: Modifier = Modifier, submitting: Boolean = false,
+    forget: (String) -> Unit, modifier: Modifier = Modifier, submitting: Boolean = false, resetPassword: Int = 0,
 ) {
     // Keep typed credentials out of Android saved state. Selecting a row fills only its public fields.
     var workspace by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var selectedId by remember { mutableStateOf<String?>(null) }
-    var save by remember { mutableStateOf(false) }
+    var password by remember(resetPassword) { mutableStateOf("") }
+    var selectedId by remember(resetPassword) { mutableStateOf<String?>(null) }
+    var save by remember(resetPassword) { mutableStateOf(false) }
     var reading by remember { mutableStateOf(false) }
     val busy = reading || submitting
     var failed by remember { mutableStateOf(false) }
@@ -133,7 +133,13 @@ internal fun LoginForm(
             keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
         )
         OutlinedTextField(
-            password, { if (password != it) { clearSelection(); password = it } },
+            password, {
+                if (password != it) {
+                    // Consent to save only an email must never extend to a newly typed password.
+                    if (selectedId != null || password.isEmpty() != it.isEmpty()) clearSelection()
+                    password = it
+                }
+            },
             modifier = Modifier.fillMaxWidth().testTag("login-password"), singleLine = true, enabled = !busy,
             label = { Text(stringResource(if (reuse) R.string.login_saved_password else R.string.login_password)) },
             leadingIcon = { Icon(Icons.Rounded.Lock, null) },

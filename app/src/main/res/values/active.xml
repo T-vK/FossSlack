@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="active_title">Stay active?</string>
-    <string name="active_warning">Active mode stays on indefinitely unless you set a timer or change your availability.</string>
+    <string name="active_warning">Active has no time limit unless you set a timer. It ends if you change availability, dismiss its notification, remove FossSlack from Recents or the app stops.</string>
     <string name="active_return_after">Switch back to Auto after</string>
     <string name="active_confirm">Stay active</string>
     <string name="active_auto_at">Auto at %1$s</string>

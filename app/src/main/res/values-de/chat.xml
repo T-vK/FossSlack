@@ -2,7 +2,6 @@
 <resources>
     <string name="chat_dismiss_error">Fehlermeldung schließen</string>
     <string name="chat_back">Zurück</string>
-    <string name="chat_refresh">Aktualisieren</string>
     <string name="chat_close">Schließen</string>
 
     <string name="chat_welcome">Deine Channels, Direktnachrichten und Erwähnungen in einer schlanken Slack-App.</string>
@@ -47,7 +46,7 @@
     <string name="chat_channel_connection">Verbindungswarnungen</string>
     <string name="chat_connected">Mit Slack verbunden</string>
     <string name="chat_reconnecting">Verbindung zu Slack wird wiederhergestellt …</string>
-    <string name="chat_realtime_alerts">%1$s · Live-Verbindung</string>
+    <string name="chat_realtime_alerts">%1$s · WebSockets</string>
     <string name="chat_background_alerts">%1$s · Regelmäßige Abfragen</string>
     <string name="chat_checking_missed">Verbindungsaufbau mit Slack · Suche nach verpassten Nachrichten</string>
     <string name="chat_checking_messages">Suche nach Direktnachrichten und Erwähnungen</string>
@@ -59,7 +58,7 @@
     <string name="chat_new_message">Neue Nachricht</string>
     <string name="chat_channel_message">%1$s in #%2$s</string>
     <string name="chat_connection_lost">Verbindung zu Slack unterbrochen</string>
-    <string name="chat_offline">Seit 30 Sekunden offline. Echtzeitbenachrichtigungen können sich verzögern. Erneuter Verbindungsversuch …</string>
+    <string name="chat_offline">Seit 30 Sekunden von Slack getrennt. Verbindung wird wiederhergestellt…</string>
 
     <string name="chat_notify_title">Chat-Benachrichtigungen</string>
     <string name="chat_notify_local">Änderungen gelten nur für FossSlack auf diesem Gerät.</string>

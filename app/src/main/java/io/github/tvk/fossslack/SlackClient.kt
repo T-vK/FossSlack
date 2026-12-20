@@ -69,6 +69,18 @@ internal class SlackClient(
 ) : Slack {
     override val profile = Profile(rpc)
     private val uploads by lazy { SlackUploads(rpc) }
+    override val discovery: Discovery by lazy {
+        SlackDiscovery(rpc, ::account, { directory }, { contacts },
+            parse = { row, ts, me -> message(row, ts, me) },
+            joined = { room ->
+                refreshLock.withLock {
+                    directory = directory + (room.id to room)
+                    roomsUntil = Long.MIN_VALUE
+                }
+            },
+            groupNames = { groupSearchNames },
+        )
+    }
     private val accountLock = Mutex()
     private var identity: Account? = null
     private val refreshLock = Mutex()
@@ -76,6 +88,7 @@ internal class SlackClient(
     private val presenceLock = Mutex()
     @Volatile private var names: Map<String, String> = emptyMap()
     @Volatile private var directory: Map<String, Room> = emptyMap()
+    @Volatile private var groupSearchNames: Map<String, String> = emptyMap()
     @Volatile private var avatars = emptyMap<String, String>()
     // The latest server snapshot deliberately stays separate from summaries
     // fetched on demand. Preview reads must never move Slack's read cursor.
@@ -241,6 +254,7 @@ internal class SlackClient(
 
     private suspend fun refreshRooms(me: Account, counts: Map<String, JsonObject>? = null) {
         val rooms = linkedMapOf<String, Room>()
+        val groups = mutableMapOf<String, String>()
         val entries = if (nativeDirectory) nativeRows("client.userBoot") else {
             val rows = linkedMapOf<String, JsonObject>()
             val args = mapOf("types" to "public_channel,private_channel,im,mpim", "exclude_archived" to "true")
@@ -259,6 +273,8 @@ internal class SlackClient(
             val title = when {
                 im -> entry.str("user").let { names[it] ?: it }
                 groupDm -> {
+                    // Slack search uses the group's API name, not the participant labels.
+                    groups[id] = entry.str("name")
                     val members = (entry["members"] as? JsonArray).orEmpty().mapNotNull {
                         (it as? JsonPrimitive)?.contentOrNull
                     }.filter { it != me.userId && userIdPattern.matches(it) }.distinct()
@@ -274,6 +290,7 @@ internal class SlackClient(
         }
         // Resolve channel references only once the entire paged directory is known.
         directory = rooms.mapValues { (id, room) -> room.withActivity(entries.getValue(id), me.userId, rooms) }
+        groupSearchNames = groups
         selfDm = notes
         fallback.keys.retainAll(rooms.keys)
         previews.keys.retainAll(rooms.keys)
@@ -599,12 +616,21 @@ internal class SlackClient(
             replyCount = row.count("reply_count") ?: 0,
             threadTs = row.str("thread_ts").takeIf(slackTimestamp::matches),
             images = images, markup = rich.takeIf { it.text.isNotBlank() }, avatarUrl = avatars[user],
+            authorId = user.takeIf(userIdPattern::matches),
+            reactions = row.messageReactions(me),
+            pinned = (row["pinned_to"] as? JsonArray)?.isNotEmpty() == true,
+            editSource = if (user == me) row.str("text").editableSource(text) else null,
         )
     }
 
     private fun channel(id: String): Map<String, String> {
         if (!conversationId.matches(id)) throw SlackError("invalid_channel")
         return mapOf("channel" to id)
+    }
+
+    override suspend fun changeMessage(roomId: String, message: Message, action: MessageAction): Message? {
+        val me = account().userId
+        return rpc.changeMessage(roomId, message, action, me, names, directory)
     }
 
     override suspend fun send(roomId: String, text: String, threadTs: String?) {

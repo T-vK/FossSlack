@@ -19,22 +19,21 @@ class RoomNotificationsTest {
     @Test fun channelCanOverrideAndReturnToItsSlackSetting() {
         var channel by mutableStateOf(Room("C1", "team", false, slackNotifyMode = NotifyMode.MUTED))
         val changes = mutableListOf<NotifyMode?>()
+        var open by mutableStateOf(true)
         ui.setContent {
-            RoomNotifications(channel) {
+            if (open) RoomNotifications(channel, { open = false }) {
                 changes.add(it)
                 channel = channel.copy(notifyOverride = it)
             }
         }
-        val bell = ui.onNodeWithTag("room-notifications")
         val slack = ui.onNodeWithTag("room-notify-slack")
         val muted = ui.activity.getString(R.string.chat_notify_muted)
-        bell.assertContentDescriptionContains(muted, substring = true).performClick()
         slack.assertIsSelected().assertTextContains(muted)
         for (tag in listOf("all", "mentions", "muted", "slack")) {
             val option = ui.onNodeWithTag("room-notify-$tag")
             option.performScrollTo().performClick()
             option.assertDoesNotExist()
-            bell.performClick()
+            ui.runOnIdle { open = true }
             option.performScrollTo().assertIsSelected()
             slack.assertTextContains(muted)
         }
@@ -49,8 +48,7 @@ class RoomNotificationsTest {
     @Test fun directMessagesCanBeMutedAndHaveNoMentionsOnlyChoice() {
         val dm = Room("D1", "Sam", true)
         val changes = mutableListOf<NotifyMode?>()
-        ui.setContent { RoomNotifications(dm) { changes.add(it) } }
-        ui.onNodeWithTag("room-notifications").performClick()
+        ui.setContent { RoomNotifications(dm, {}) { changes.add(it) } }
         ui.onNodeWithTag("room-notify-mentions").assertDoesNotExist()
         ui.onNodeWithTag("room-notify-muted").performScrollTo().performClick()
         ui.runOnIdle { assertEquals(listOf(NotifyMode.MUTED), changes) }

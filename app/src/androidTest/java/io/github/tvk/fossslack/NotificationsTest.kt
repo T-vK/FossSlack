@@ -31,6 +31,7 @@ class NotificationsTest {
         assertEquals(Notification.CATEGORY_SERVICE, notification.category)
         assertTrue(notification.flags and Notification.FLAG_ONGOING_EVENT != 0)
         assertEquals("Stop", notification.actions.single().title.toString())
+        assertNull(notification.deleteIntent)
         assertEquals(NotificationManager.IMPORTANCE_LOW, manager.getNotificationChannel(notification.channelId).importance)
     }
 
@@ -39,6 +40,7 @@ class NotificationsTest {
         assertTrue(notification.flags and Notification.FLAG_ONGOING_EVENT != 0)
         assertEquals("Active mode is on", notification.extras.getCharSequence(Notification.EXTRA_TITLE))
         assertEquals(listOf("Use Auto", "Stop all"), notification.actions.map { it.title.toString() })
+        assertEquals(notification.actions.first().actionIntent, notification.deleteIntent)
         assertNotEquals(notification.actions.first().actionIntent, notification.actions.last().actionIntent)
     }
 

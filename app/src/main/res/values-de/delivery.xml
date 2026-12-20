@@ -1,7 +1,7 @@
 <resources>
     <string name="delivery_method">Zustellmethode</string>
     <string name="delivery_checks">Regelmäßige Abfragen</string>
-    <string name="delivery_checks_hint">Fragt Slack regelmäßig ohne Google-Dienste ab. Nachrichten können sich verzögern.</string>
+    <string name="delivery_checks_hint">Fragt Slack etwa alle 15 Sekunden ohne Google-Dienste ab. Android kann Abfragen im Ruhezustand verzögern.</string>
     <string name="delivery_test">FCM in 10 Sekunden testen</string>
     <string name="delivery_countdown">Sperre jetzt dein Handy. Der Test ist privat.</string>
     <string name="delivery_testing">FCM-Zustellung wird getestet…</string>
@@ -11,4 +11,9 @@
     <string name="delivery_failed">Test mit Slack fehlgeschlagen. Prüfe deine Verbindung und versuche es erneut.</string>
     <string name="delivery_timeout">Keine passende Push-Nachricht empfangen. Prüfe Play-Dienste oder microG oder wähle eine andere Zustellmethode.</string>
     <string name="delivery_blocked">Prüfe die Benachrichtigungsrechte und Play-Dienste oder microG.</string>
+    <string name="delivery_disconnect">Bei Verbindungsabbruch warnen</string>
+    <string name="delivery_disconnect_hint">Benachrichtige mich, wenn die Verbindung zu Slack 30 Sekunden lang unterbrochen ist.</string>
+    <string name="delivery_restore_power">Akkuoptimierung aktivieren</string>
+    <string name="delivery_restore_manual">Wähle in den Android-Einstellungen für FossSlack die Akkunutzung „Optimiert“.</string>
+    <string name="delivery_active_power">Android kann die Verbindung im Aktiv-Modus trotz Benachrichtigung im Ruhezustand unterbrechen. Uneingeschränkte Akkunutzung kann helfen.</string>
 </resources>

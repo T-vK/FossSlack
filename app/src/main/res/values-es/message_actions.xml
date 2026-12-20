@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="message_copy_code">Copiar código</string>
+    <string name="message_pinned">Fijado</string>
+    <string name="message_actions">Opciones del mensaje</string>
+    <string name="message_copy">Copiar mensaje</string>
+    <string name="message_react">Añadir reacción</string>
+    <string name="message_pin">Fijar mensaje</string>
+    <string name="message_unpin">Desfijar mensaje</string>
+    <string name="message_forward">Reenviar</string>
+    <string name="message_edit">Editar mensaje</string>
+    <string name="message_delete">Eliminar mensaje</string>
+    <string name="message_dm">Enviar mensaje directo</string>
+    <string name="message_copy_name">Copiar nombre</string>
+    <string name="message_save">Guardar cambios</string>
+    <string name="message_delete_question">¿Eliminar este mensaje definitivamente?</string>
+    <string name="message_destination">Buscar conversación</string>
+    <string name="message_no_destinations">No hay conversaciones coincidentes</string>
+    <string name="message_forward_question">¿Reenviar a %1$s?</string>
+    <string name="message_link_only">Solo quienes tengan acceso a la conversación original podrán abrir el enlace.</string>
+</resources>

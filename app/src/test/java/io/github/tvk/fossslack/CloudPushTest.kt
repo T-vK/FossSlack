@@ -16,7 +16,7 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class CloudPushTest {
     /** Exercise the real enrollment state machine and API without a device or Slack connection. */
-    private class Fixture(private val time: TestScope) : Rpc {
+    private class Fixture(private val time: TestScope, nativeSession: Boolean = true) : Rpc {
         val now get() = 1_800_000_000_000L + time.testScheduler.currentTime
         val calls = mutableListOf<Pair<String, Map<String, String>>>()
         val methods get() = calls.map { it.first }
@@ -38,6 +38,7 @@ class CloudPushTest {
             schedule = { scheduled = it },
             changed = { events += it },
             clock = { now },
+            nativeSession = nativeSession,
         )
 
         override suspend fun call(method: String, args: Map<String, String>): JsonObject {
@@ -264,6 +265,25 @@ class CloudPushTest {
         f.assertInactive(PushState.TIMEOUT)
         assertFalse(f.receive("too-late"))
         assertEquals(listOf("push.add", "push.test", "push.remove"), f.methods)
+    }
+
+    @Test fun browserLoginFallsBackWithoutContactingGoogleOrSlack() = runTest {
+        val f = Fixture(this, nativeSession = false)
+        f.start()
+        f.assertInactive(PushState.SESSION_UNSUPPORTED)
+        assertEquals(0, f.registrations)
+        assertTrue(f.calls.isEmpty())
+    }
+
+    @Test fun disconnectWarningsRequireAnOptInAndABackgroundSocket() {
+        val live = Screen(alerts = true, realTime = true)
+        assertFalse(live.needsDisconnectWarning)
+        val optedIn = live.copy(warnOnDisconnect = true)
+        assertTrue(optedIn.needsDisconnectWarning)
+        assertFalse(optedIn.copy(connected = true).needsDisconnectWarning)
+        assertFalse(optedIn.copy(realTime = false).needsDisconnectWarning)
+        assertFalse(optedIn.copy(push = PushState.VERIFIED).needsDisconnectWarning)
+        assertTrue(Screen(keepActive = true, warnOnDisconnect = true).needsDisconnectWarning)
     }
 
     @Test fun unavailableProviderAndRegistrationErrorNeverReachSlack() = runTest {

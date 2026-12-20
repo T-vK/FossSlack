@@ -25,6 +25,8 @@ internal class SlackRpc(
         "auth.test", "team.prefs.get", "client.userBoot", "users.list", "users.profile.get", "users.profile.set",
         "users.conversations", "users.getPresence", "users.setPresence", "users.prefs.get",
         "client.counts", "conversations.open", "conversations.info", "conversations.history", "conversations.replies", "conversations.mark", "emoji.list", "chat.postMessage", "chat.command",
+        "chat.update", "chat.delete", "chat.getPermalink", "reactions.add", "reactions.remove", "pins.add", "pins.remove",
+        "search.messages", "conversations.list", "conversations.members", "conversations.join", "conversations.invite",
         "files.getUploadURLExternal", "files.completeUploadExternal",
         "push.add", "push.test", "push.ack", "push.remove",
     )
@@ -47,7 +49,9 @@ internal class SlackRpc(
             args.forEach { (key, value) -> add(key, value) }
         }.build()
         // A 503 with Retry-After: 0 must never replay a command, message or upload.
-        val oneShot = method.startsWith("chat.") || method.startsWith("files.")
+        val oneShot = method.startsWith("chat.") || method.startsWith("files.") ||
+            method.startsWith("reactions.") || method.startsWith("pins.") ||
+            method == "conversations.join" || method == "conversations.invite"
         val body = if (!oneShot) form else object : RequestBody() {
             override fun contentType() = form.contentType()
             override fun contentLength() = form.contentLength()

@@ -121,6 +121,7 @@ class ScreenTest {
         override fun realTime(enabled: Boolean) {
             screen = screen.copy(realTime = enabled, alerts = enabled || screen.alerts)
         }
+        override fun warnOnDisconnect(enabled: Boolean) { screen = screen.copy(warnOnDisconnect = enabled) }
         override fun testPush() { screen = screen.copy(deliveryTest = DeliveryTest.COUNTDOWN) }
         override fun cloudPush(enabled: Boolean) {
             pushChoices.add(enabled)
@@ -152,14 +153,14 @@ class ScreenTest {
         ui.onNodeWithTag("archive").assertDoesNotExist()
         ui.onNodeWithTag("profile").assertIsDisplayed()
         ui.onNodeWithText("Example").assertDoesNotExist()
-        ui.onNodeWithTag("more").performClick()
-        ui.onNodeWithTag("refresh").performClick()
-        ui.runOnIdle { assertEquals(1, refreshes) }
+        ui.onNodeWithTag("refresh").assertDoesNotExist()
+        ui.onNodeWithTag("workspace-message-search").assertDoesNotExist()
         ui.onNodeWithTag("unread").performClick()
         ui.onNodeWithTag("room-D1").assertDoesNotExist()
         ui.onNodeWithTag("room-C2").assertIsDisplayed()
         ui.onNodeWithTag("home").performClick()
         ui.onNodeWithTag("search").performTextInput("sAm")
+        ui.onNodeWithTag("workspace-message-search").assertIsDisplayed()
         ui.onNodeWithTag("room-C2").assertDoesNotExist()
         ui.onNodeWithTag("room-D1").performClick()
         ui.runOnIdle { assertEquals(dm, screen.room) }
@@ -328,6 +329,8 @@ class ScreenTest {
         assertRoomOrder("D1", "C2", "C3")
         ui.runOnIdle { assertEquals(listOf("C2" to "D1", "C2" to "C3"), favoriteMoves) }
         ui.onNodeWithTag("room-C2").performTouchInput { longClick() }
+        ui.onNodeWithTag("room-invite").assertExists()
+        ui.onNodeWithTag("room-favorite").performClick()
         ui.onNodeWithTag("room-C2").assertDoesNotExist()
     }
 
@@ -361,12 +364,15 @@ class ScreenTest {
         }
     }
 
-    @Test fun longPressTogglesFavoritesAndOpeningChatPreservesSelectedTab() {
+    @Test fun longPressOffersFavoritesAndOpeningChatPreservesSelectedTab() {
         show()
         ui.onNodeWithTag("favorites").performClick().assertIsSelected()
         ui.onNodeWithText("Touch and hold a chat on Home to add it here.").assertIsDisplayed()
         ui.onNodeWithTag("home").performClick()
         ui.onNodeWithTag("room-D1").performTouchInput { longClick() }
+        ui.onNodeWithTag("room-invite").assertDoesNotExist()
+        ui.onNodeWithTag("room-search").assertExists()
+        ui.onNodeWithTag("room-favorite").performClick()
         ui.onNodeWithTag("room-D1").assertContentDescriptionContains("Favorite")
         ui.onNodeWithTag("favorites").performClick()
         ui.onNodeWithTag("room-C2").assertDoesNotExist()
@@ -374,8 +380,72 @@ class ScreenTest {
         ui.onNodeWithTag("back").performClick()
         ui.onNodeWithTag("favorites").assertIsSelected()
         ui.onNodeWithTag("room-D1").performTouchInput { longClick() }
+        ui.onNodeWithTag("room-invite").assertDoesNotExist()
+        ui.onNodeWithTag("room-search").assertExists()
+        ui.onNodeWithTag("room-favorite").performClick()
         ui.onNodeWithText("No favorites yet").assertIsDisplayed()
         ui.runOnIdle { assertTrue(screen.favorites.isEmpty()) }
+    }
+
+    @Test fun chatMenuCancelAndToolbarOptionsHaveNoSideEffects() {
+        show()
+        ui.onNodeWithTag("room-C2").performTouchInput { longClick() }
+        ui.onNodeWithTag("dismiss-chat-options").performClick()
+        ui.runOnIdle { assertTrue(screen.favorites.isEmpty()); assertEquals(null, screen.room) }
+        ui.onNodeWithTag("room-C2").performClick()
+        ui.onNodeWithTag("refresh").assertDoesNotExist()
+        ui.onNodeWithTag("room-notifications").assertDoesNotExist()
+        ui.onNodeWithTag("chat-more").performClick()
+        ui.onNodeWithTag("room-search").assertExists()
+        ui.onNodeWithTag("room-invite").assertExists()
+        ui.onNodeWithTag("room-notifications").performClick()
+        ui.onNodeWithTag("room-notify-muted").assertExists()
+    }
+
+    @Test fun typingReplacesPreviewAndIsVisibleInTheRightConversation() {
+        show(workspace.copy(inbox = workspace.inbox!!.copy(
+            rooms = listOf(channel.copy(preview = "Latest message"), dm),
+            contacts = listOf(Contact("U1", "Sam"))),
+            typing = setOf(Typist("C2", "U1"))))
+        val typing = ui.activity.getString(R.string.typing_one, "Sam")
+        ui.onNodeWithText(typing).assertExists()
+        ui.onNodeWithText("Latest message").assertDoesNotExist()
+        ui.onNodeWithTag("room-C2").performClick()
+        ui.onNodeWithText(typing).assertIsDisplayed()
+        ui.runOnIdle { screen = screen.copy(typing = emptySet()) }
+        ui.onNodeWithText(typing).assertDoesNotExist()
+        ui.onNodeWithTag("back").performClick()
+        ui.onNodeWithText("Latest message").assertExists()
+    }
+
+    @Test fun groupingAndArchiveCanBeChangedPerWorkspaceWithoutUnmutingChats() {
+        val user = workspace.account!!.copy(teamId = "TLayout")
+        val preferences = HomePreferences(ui.activity, user)
+        preferences.save(HomeLayout())
+        val muted = channel.copy(slackNotifyMode = NotifyMode.MUTED)
+        try {
+            show(workspace.copy(account = user, inbox = workspace.inbox!!.copy(rooms = listOf(dm, muted))))
+            ui.onNodeWithTag("archive").assertExists()
+            ui.onNodeWithTag("room-C2").assertDoesNotExist()
+            ui.onNodeWithTag("more").performClick()
+            ui.onNodeWithTag("account").performClick()
+            ui.onNodeWithTag("home-sort").performScrollTo().performClick()
+            ui.onNodeWithTag("sort-name").performClick()
+            ui.onNodeWithTag("home-group").performScrollTo().assertIsOff().performClick()
+            ui.onNodeWithTag("home-archive").performScrollTo().assertIsOn().performClick()
+            ui.onNodeWithTag("back").performClick()
+            ui.onNodeWithTag("archive").assertDoesNotExist()
+            ui.onNodeWithTag("group-channels").assertExists()
+            ui.onNodeWithTag("group-direct").assertExists()
+            ui.onNodeWithTag("room-C2").assertExists()
+            ui.onNodeWithTag("unread").performClick()
+            ui.onNodeWithTag("room-C2").assertDoesNotExist()
+            ui.runOnIdle {
+                assertEquals(HomeLayout(false, HomeSort.NAME, true), HomePreferences(ui.activity, user).layout)
+                assertEquals(HomeLayout(), HomePreferences(ui.activity, workspace.account!!).layout)
+                assertEquals(NotifyMode.MUTED, screen.inbox!!.rooms.last().notifyMode)
+            }
+        } finally { preferences.save(HomeLayout()) }
     }
 
     private fun assertCornerBadges(tag: String) {
@@ -877,6 +947,7 @@ class ScreenTest {
         ui.onNodeWithTag("connection-state").performScrollTo().assertTextContains("Connecting to Slack…")
         ui.runOnIdle { screen = screen.copy(connected = true) }
         ui.onNodeWithTag("connection-state").assertTextContains("Connected to Slack")
+        ui.onNodeWithTag("warn-on-disconnect").performScrollTo().assertIsOff().performClick().assertIsOn()
         ui.onNodeWithTag("real-time").performScrollTo().assertIsSelected()
         ui.onNodeWithTag("regular-checks").performScrollTo().performClick()
         ui.onNodeWithTag("connection-state").assertDoesNotExist()

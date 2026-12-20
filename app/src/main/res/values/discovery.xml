@@ -1,0 +1,15 @@
+<resources>
+    <string name="search_messages">Search messages</string>
+    <string name="browse_channels">Browse channels</string>
+    <string name="invite_people">Add people</string>
+    <string name="search_empty">No matching messages</string>
+    <string name="search_more">More results</string>
+    <string name="search_latest">Latest</string>
+    <string name="discovery_member">Someone you selected is already in this channel. Reopen the list to refresh it.</string>
+    <string name="discovery_rate">Slack is limiting requests. Try again later.</string>
+    <string name="discovery_failure">Slack couldn’t complete the request. Check the conversation before trying again.</string>
+    <string name="discovery_no_channels">No matching public channels to join</string>
+    <string name="discovery_join">Join</string>
+    <string name="discovery_no_people">No matching people to add</string>
+    <string name="discovery_confirm">Add these people to %1$s?</string>
+</resources>

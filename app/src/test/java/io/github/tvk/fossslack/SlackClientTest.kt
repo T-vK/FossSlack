@@ -319,8 +319,8 @@ class SlackClientTest {
         assertEquals(
             listOf(
                 Message("10.999998", "Build", "log.txt", false),
-                Message("11.000001", "me", "Hello", true),
-                Message("11.000002", "Ada", "Hi @me, check #private & this", false, true),
+                Message("11.000001", "me", "Hello", true, authorId = "W2"),
+                Message("11.000002", "Ada", "Hi @me, check #private & this", false, true, authorId = "U3"),
             ),
             messages.map { it.copy(markup = null) },
         )

@@ -378,7 +378,7 @@ private val favorites = listOf(
 )
 
 @Composable
-private fun EmojiPicker(current: String, interaction: () -> Unit, dismiss: () -> Unit, select: (String) -> Unit) {
+internal fun EmojiPicker(current: String, interaction: () -> Unit, dismiss: () -> Unit, select: (String) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     val term = query.trim().trim(':').lowercase()
     val custom = LocalCustomEmoji.current

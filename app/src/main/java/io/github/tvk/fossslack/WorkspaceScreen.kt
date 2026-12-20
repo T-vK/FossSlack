@@ -53,6 +53,11 @@ internal fun Workspace(
     var profile by rememberSaveable { mutableStateOf(false) }
     var overflow by remember { mutableStateOf(false) }
     var searching by remember { mutableStateOf(false) }
+    var messages by rememberSaveable { mutableStateOf(false) }
+    var channels by rememberSaveable { mutableStateOf(false) }
+    val layout = homePreferences(account).layout
+    if (channels) ChannelBrowser(state, actions) { channels = false }
+    if (messages) MessageSearch(state, actions, query.trim(), null) { messages = false }
     val focus = LocalFocusManager.current
     val colors = MaterialTheme.colorScheme
     if (tab == ChatTab.ARCHIVE) {
@@ -70,7 +75,7 @@ internal fun Workspace(
             }
         }
         Column(Modifier.fillMaxSize().background(colors.surface)) {
-            Bar(stringResource(R.string.ws_archive), ::leave, actions::refresh)
+            Bar(stringResource(R.string.ws_archive), ::leave)
             SearchBox(
                 archiveQuery, stringResource(R.string.ws_search), "archive-search",
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp), interaction = actions::userInteraction,
@@ -87,7 +92,7 @@ internal fun Workspace(
         action()
     }
 
-    BackHandler(enabled = collapsed && !profile && !overflow) {
+    BackHandler(enabled = collapsed && !profile && !overflow && !messages && !channels) {
         query = ""
         focus.clearFocus()
     }
@@ -123,11 +128,10 @@ internal fun Workspace(
                         modifier = Modifier.testTag("new-dm-menu"),
                     )
                     DropdownMenuItem(
-                        text = { Text(stringResource(R.string.ws_refresh)) },
-                        leadingIcon = { Icon(Icons.Rounded.Refresh, null) },
-                        onClick = { chooseOption(actions::refresh) },
-                        enabled = !state.refreshing,
-                        modifier = Modifier.testTag("refresh"),
+                        text = { Text(stringResource(R.string.browse_channels)) },
+                        leadingIcon = { Icon(Icons.Rounded.Tag, null) },
+                        onClick = { chooseOption { channels = true } },
+                        modifier = Modifier.testTag("join-channels"),
                     )
                     HorizontalDivider()
                     DropdownMenuItem(
@@ -140,8 +144,16 @@ internal fun Workspace(
             }
         }
         HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
+        if (collapsed) TextButton(
+            onClick = { focus.clearFocus(); messages = true },
+            modifier = Modifier.fillMaxWidth().testTag("workspace-message-search"),
+        ) {
+            Icon(Icons.Rounded.ManageSearch, null)
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(R.string.search_messages))
+        }
         Box(Modifier.weight(1f)) {
-            ChatList(state, actions, tab, query, compose, openArchive = {
+            ChatList(state, actions, tab, query, compose, layout = layout, openArchive = {
                 focus.clearFocus()
                 tab = ChatTab.ARCHIVE
             })
@@ -688,6 +700,7 @@ internal fun Preferences(
                     NotificationSettings(state, actions)
                 }
             }
+            HomeSettings(account)
         }
     }
     if (profile) {

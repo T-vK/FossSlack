@@ -1,7 +1,7 @@
 <resources>
     <string name="delivery_method">Método de entrega</string>
-    <string name="delivery_checks">Comprobaciones periódicas</string>
-    <string name="delivery_checks_hint">Consulta Slack sin servicios de Google. Los mensajes pueden tardar en llegar.</string>
+    <string name="delivery_checks">Consultas periódicas</string>
+    <string name="delivery_checks_hint">Consulta Slack cada 15 segundos aproximadamente sin servicios de Google. Android puede retrasar las consultas en reposo.</string>
     <string name="delivery_test">Probar FCM en 10 segundos</string>
     <string name="delivery_countdown">Bloquea el teléfono ahora. La prueba es privada.</string>
     <string name="delivery_testing">Probando entrega por FCM…</string>
@@ -11,4 +11,9 @@
     <string name="delivery_failed">Falló la prueba con Slack. Comprueba la conexión y vuelve a intentarlo.</string>
     <string name="delivery_timeout">No llegó la notificación esperada. Comprueba los servicios de Play o microG o cambia el método de entrega.</string>
     <string name="delivery_blocked">Comprueba los permisos de notificación y los servicios de Play o microG.</string>
+    <string name="delivery_disconnect">Avisar al perder la conexión</string>
+    <string name="delivery_disconnect_hint">Avisarme si la conexión con Slack se interrumpe durante 30 segundos.</string>
+    <string name="delivery_restore_power">Activar la optimización de batería</string>
+    <string name="delivery_restore_manual">En los ajustes de Android, selecciona FossSlack y elige el uso de batería optimizado.</string>
+    <string name="delivery_active_power">Android puede pausar la conexión del modo Activo en reposo incluso con la notificación. Permitir el uso de batería sin restricciones puede ayudar.</string>
 </resources>

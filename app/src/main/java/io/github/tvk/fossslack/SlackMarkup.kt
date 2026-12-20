@@ -150,7 +150,7 @@ private class MarkupBuilder(
                 value.startsWith('`') -> {
                     val fence = if (value.startsWith("```")) "```" else "`"
                     body.append(value.removeSurrounding(fence).decodeSlack())
-                    mark(Kind.CODE, start)
+                    mark(Kind.CODE, start, if (fence.length == 3) "block" else "")
                 }
                 value.startsWith('<') -> {
                     val entity = value.drop(1).dropLast(1)
@@ -221,7 +221,7 @@ private class MarkupBuilder(
                     for (piece in part.children("elements")) {
                         body.append(piece.string("text").ifEmpty { piece.string("url") })
                     }
-                    mark(Kind.CODE, start)
+                    mark(Kind.CODE, start, "block")
                 }
                 "rich_text_section" -> inlineElements(part)
             }
@@ -258,4 +258,32 @@ private class MarkupBuilder(
             if (style?.string("code") == "true") mark(Kind.CODE, start)
         }
     }
+}
+
+internal data class MessagePart(val content: SlackMarkup, val block: Boolean)
+
+// Keep the original text for notification previews. Only the displayed slices lose the
+// separator newlines around a fenced block. Rebase spans, including links and custom emoji.
+internal fun SlackMarkup.parts(): List<MessagePart> {
+    val blocks = spans.filter { it.kind == Kind.CODE && it.value == "block" }
+    if (blocks.isEmpty()) return listOf(MessagePart(this, false))
+    val result = mutableListOf<MessagePart>()
+    var cursor = 0
+    fun prose(end: Int) {
+        if (end <= cursor) return
+        val local = spans.mapNotNull { span ->
+            val start = maxOf(cursor, span.start)
+            val limit = minOf(end, span.end)
+            if (start >= limit) null else span.copy(start = start - cursor, end = limit - cursor)
+        }
+        result += MessagePart(SlackMarkup(text.substring(cursor, end), mentionsMe, local), false)
+    }
+    for (span in blocks) {
+        prose(if (text.getOrNull(span.start - 1) == '\n') span.start - 1 else span.start)
+        val code = text.substring(span.start, span.end).removePrefix("\n").removeSuffix("\n")
+        result += MessagePart(SlackMarkup(code, false, emptyList()), true)
+        cursor = span.end + if (text.getOrNull(span.end) == '\n') 1 else 0
+    }
+    prose(text.length)
+    return result
 }

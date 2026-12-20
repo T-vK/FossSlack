@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="message_copy_code">Copier le code</string>
+    <string name="message_pinned">Épinglé</string>
+    <string name="message_actions">Options du message</string>
+    <string name="message_copy">Copier le message</string>
+    <string name="message_react">Ajouter une réaction</string>
+    <string name="message_pin">Épingler le message</string>
+    <string name="message_unpin">Désépingler le message</string>
+    <string name="message_forward">Transférer</string>
+    <string name="message_edit">Modifier le message</string>
+    <string name="message_delete">Supprimer le message</string>
+    <string name="message_dm">Envoyer un message direct</string>
+    <string name="message_copy_name">Copier le nom</string>
+    <string name="message_save">Enregistrer</string>
+    <string name="message_delete_question">Supprimer définitivement ce message ?</string>
+    <string name="message_destination">Rechercher une conversation</string>
+    <string name="message_no_destinations">Aucune conversation correspondante</string>
+    <string name="message_forward_question">Transférer à %1$s ?</string>
+    <string name="message_link_only">Seules les personnes ayant accès à la conversation d’origine peuvent ouvrir ce lien.</string>
+</resources>

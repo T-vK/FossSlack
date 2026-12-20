@@ -21,15 +21,20 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 
 private fun Context.exempt(): Boolean =
     getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(packageName) == true
 
 @Composable
-private fun DeliveryOption(title: Int, hint: Int, selected: Boolean, tag: String, choose: () -> Unit) {
+private fun DeliveryOption(
+    title: Int, hint: Int, selected: Boolean, tag: String, fallback: Boolean = false, choose: () -> Unit,
+) {
     Row(
         Modifier.fillMaxWidth().testTag(tag).selectable(selected, role = Role.RadioButton) {
-            if (!selected) choose()
+            // Tapping the fallback explicitly makes it the preferred method for this account.
+            if (!selected || fallback) choose()
         }.padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -55,21 +60,34 @@ internal fun NotificationSettings(state: Screen, actions: Actions) {
         )
         Column(Modifier.selectableGroup()) {
             val cloud = state.push.enabled
+            val fallback = !cloud && state.push != PushState.OFF
             DeliveryOption(R.string.ws_push_title, R.string.ws_push_hint, cloud, "cloud-push") {
                 actions.cloudPush(true)
             }
             PushStatus(state, actions)
-            DeliveryOption(R.string.ws_live_alerts, R.string.ws_live_hint, !cloud && state.realTime, "real-time") {
+            DeliveryOption(R.string.ws_live_alerts, R.string.ws_live_hint, !cloud && state.realTime, "real-time", fallback) {
                 if (state.push != PushState.OFF) actions.cloudPush(false)
                 actions.realTime(true)
             }
-            DeliveryOption(R.string.delivery_checks, R.string.delivery_checks_hint, !cloud && !state.realTime, "regular-checks") {
+            DeliveryOption(R.string.delivery_checks, R.string.delivery_checks_hint, !cloud && !state.realTime, "regular-checks", fallback) {
                 if (state.push != PushState.OFF) actions.cloudPush(false)
                 actions.realTime(false)
             }
         }
     }
-    if (state.keepActive || state.realTime) ConnectionSettings(state)
+    if (state.liveInBackground) {
+        HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+        Text(
+            stringResource(if (state.connected) R.string.ws_connected else R.string.ws_connecting),
+            style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(start = 16.dp, top = 14.dp).testTag("connection-state"),
+        )
+        Setting(
+            stringResource(R.string.delivery_disconnect), stringResource(R.string.delivery_disconnect_hint),
+            state.warnOnDisconnect, "warn-on-disconnect", actions::warnOnDisconnect,
+        )
+    }
+    BatterySettings(state)
 }
 
 @Composable
@@ -133,37 +151,39 @@ private fun PushStatus(state: Screen, actions: Actions) {
 }
 
 @Composable
-private fun ConnectionSettings(state: Screen) {
+private fun BatterySettings(state: Screen) {
     val context = LocalContext.current
     var exempt by remember { mutableStateOf(context.exempt()) }
     var unsupported by remember { mutableStateOf(false) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { exempt = context.exempt() }
     val request = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         exempt = context.exempt()
     }
+    // FCM does not require unrestricted background work. Still offer to undo a previous exemption.
+    if (!exempt && !state.needsService) return
     HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-    Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
-        Text(
-            stringResource(if (state.connected) R.string.ws_connected else R.string.ws_connecting),
-            style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.testTag("connection-state"),
-        )
-        Spacer(Modifier.height(6.dp))
+    Column(Modifier.padding(16.dp)) {
         Text(
             stringResource(when {
+                unsupported && exempt -> R.string.delivery_restore_manual
                 exempt -> R.string.ws_battery_exempt
                 unsupported -> R.string.ws_battery_manual
+                state.keepActive -> R.string.delivery_active_power
                 else -> R.string.ws_battery_hint
             }),
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        if (!exempt && !unsupported) {
+        if (!unsupported) {
             TextButton(onClick = {
-                val direct = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                    Uri.fromParts("package", context.packageName, null))
+                val list = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                val details = Uri.fromParts("package", context.packageName, null)
+                val direct = if (exempt) list else Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, details)
                 runCatching { request.launch(direct) }.recoverCatching {
-                    request.launch(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                    request.launch(if (exempt) Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, details) else list)
                 }.onFailure { unsupported = true }
-            }, modifier = Modifier.testTag("battery-settings")) { Text(stringResource(R.string.ws_allow_battery)) }
+            }, modifier = Modifier.testTag("battery-settings")) {
+                Text(stringResource(if (exempt) R.string.delivery_restore_power else R.string.ws_allow_battery))
+            }
         }
     }
 }

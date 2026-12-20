@@ -14,7 +14,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -183,7 +182,7 @@ internal fun Tool(tag: String, description: String, image: ImageVector, action: 
 
 @Composable
 internal fun Bar(
-    title: String, back: () -> Unit, refresh: (() -> Unit)? = null, subtitle: String? = null,
+    title: String, back: () -> Unit, subtitle: String? = null,
     extraAction: (@Composable () -> Unit)? = null,
 ) {
     Row(
@@ -202,7 +201,6 @@ internal fun Bar(
             )
         }
         extraAction?.invoke()
-        if (refresh != null) Tool("refresh", stringResource(R.string.chat_refresh), Icons.Rounded.Refresh, refresh)
     }
 }
 

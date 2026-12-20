@@ -98,33 +98,26 @@ internal fun ChatNavigation(rooms: List<Room>, selected: ChatTab, select: (ChatT
 @Composable
 internal fun ChatList(
     state: Screen, actions: Actions, tab: ChatTab, query: String,
-    compose: (() -> Unit)? = null, openArchive: (() -> Unit)? = null,
+    compose: (() -> Unit)? = null, openArchive: (() -> Unit)? = null, layout: HomeLayout = HomeLayout(),
 ) {
     val rooms = state.inbox?.rooms.orEmpty()
     val byId = remember(rooms) { rooms.associateBy { it.id } }
-    val ordered = remember(rooms, tab, state.favorites, state.favoriteOrder) {
-        if (tab == ChatTab.FAVORITES) {
-            // Muting a favorite silences its badge without removing the shortcut or changing its rank.
-            state.orderedFavorites().mapNotNull { byId[it] }.map {
-                it.regular() ?: it.copy(unread = 0, mentions = 0)
-            }
-        } else {
-            val eligible = if (tab == ChatTab.ARCHIVE) rooms.filter { it.archived } else rooms.mapNotNull { it.regular() }
-            // Slack timestamps are decimal strings. Preserve ties and the full subsecond precision.
-            eligible.map { it to it.latest.toBigDecimalOrNull() }.sortedByDescending { it.second }.map { it.first }
-        }
+    val context = LocalContext.current
+    val locale = context.resources.configuration.locales[0]
+    val ordered = remember(rooms, tab, state.favorites, state.favoriteOrder, layout, locale) {
+        state.chatOrder(tab, layout, locale)
     }
+    var selected by remember(tab) { mutableStateOf<String?>(null) }
+    selected?.let { byId[it] }?.let { room -> ChatOverflow(room, state, actions) { selected = null } }
     val term = query.trim().trimStart('#', '@')
-    val archiveCount = remember(rooms, term, tab) {
-        if (tab == ChatTab.HOME) rooms.count { it.archived && it.title.contains(term, ignoreCase = true) } else 0
+    val archiveCount = remember(rooms, term, tab, layout.archive) {
+        if (tab == ChatTab.HOME && layout.archive) rooms.count { it.archived && it.title.contains(term, ignoreCase = true) } else 0
     }
     val shown = remember(ordered, term, tab) {
         ordered.filter { room ->
             room.title.contains(term, ignoreCase = true) && (tab != ChatTab.UNREAD || room.hasUnread)
         }
     }
-    val context = LocalContext.current
-    val locale = context.resources.configuration.locales[0]
     val use24h = DateFormat.is24HourFormat(context.applicationContext)
     val yesterday = stringResource(R.string.ws_yesterday)
     val zone = ZoneId.systemDefault()
@@ -136,7 +129,7 @@ internal fun ChatList(
         isRefreshing = state.refreshing, onRefresh = actions::refresh,
         modifier = Modifier.fillMaxSize().testTag("pull-refresh"),
     ) {
-        key(tab, query) {
+        key(tab, query, layout) {
             val list = rememberLazyListState()
             val reorder = tab == ChatTab.FAVORITES && query.isEmpty() && shown.size > 1
             var drag by remember { mutableStateOf<FavoriteDrag?>(null) }
@@ -177,12 +170,23 @@ internal fun ChatList(
                             itemsIndexed(rows, key = { _, room -> room.id }) { index, room ->
                                 // The preview and its timestamp describe the latest message even if
                                 // only a mention can move the row. Open the unfiltered conversation.
+                                if (tab == ChatTab.HOME && layout.grouped) {
+                                    val group = room.group(state.favorites)
+                                    if (rows.getOrNull(index - 1)?.group(state.favorites) != group) {
+                                        Text(stringResource(group.title), modifier = Modifier
+                                            .padding(start = 16.dp, top = 14.dp, bottom = 2.dp)
+                                            .testTag("group-" + group.name.lowercase()),
+                                            color = MaterialTheme.colorScheme.primary,
+                                            style = MaterialTheme.typography.labelLarge)
+                                    }
+                                }
                                 val original = byId[room.id] ?: room
                                 Row(Modifier.previewDrop(current, index), verticalAlignment = Alignment.CenterVertically) {
                                     if (reorder) ReorderHandle(rows, index, actions)
                                     RoomRow(
                                         room, remember(original.latest, formats) { formats.label(original.latest) },
                                         room.id in state.favorites, withHandle = reorder, actions = actions, original = original,
+                                        typing = typingLabel(state, original), options = { selected = room.id },
                                     )
                                 }
                             }
@@ -422,17 +426,17 @@ private fun EmptyChats(query: String, tab: ChatTab) {
 @Composable
 private fun RoomRow(
     room: Room, time: String, favorite: Boolean, withHandle: Boolean,
-    actions: Actions? = null, original: Room = room,
+    actions: Actions? = null, original: Room = room, typing: String? = null, options: () -> Unit = {},
 ) {
     val haptic = LocalHapticFeedback.current
     val colors = MaterialTheme.colorScheme
     val clicks = if (actions == null) Modifier else Modifier.testTag("room-${room.id}")
         .combinedClickable(
             onClick = { actions.open(original) },
-            onLongClickLabel = stringResource(if (favorite) R.string.ws_remove_favorite else R.string.ws_add_favorite),
+            onLongClickLabel = stringResource(R.string.chat_options),
             onLongClick = {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                actions.toggleFavorite(original)
+                options()
             },
         )
     Row(
@@ -471,7 +475,10 @@ private fun RoomRow(
                     )
                 }
             }
-            if (room.hasPreview) {
+            if (typing != null) {
+                Text(typing, Modifier.testTag("typing-" + room.id), color = colors.primary,
+                    style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            } else if (room.hasPreview) {
                 Text(
                     room.localizedPreview(), style = MaterialTheme.typography.bodyMedium,
                     color = if (room.hasUnread) colors.onSurface else colors.onSurfaceVariant,

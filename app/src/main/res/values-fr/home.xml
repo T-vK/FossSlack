@@ -1,0 +1,18 @@
+<resources>
+    <string name="open_chat">Ouvrir la discussion</string>
+    <string name="chat_options">Options de discussion</string>
+    <string name="order_title">Trier l’accueil par</string>
+    <string name="order_recent">Activité récente</string>
+    <string name="order_name">Nom (A–Z)</string>
+    <string name="order_unread">Non lus en premier</string>
+    <string name="home_group">Regrouper les discussions</string>
+    <string name="group_hint">Favoris, canaux puis messages directs. Le tri s’applique à chaque groupe.</string>
+    <string name="archive_hint">Garder les discussions en sourdine dans les archives. Désactivez cette option pour les afficher dans l’accueil sans rétablir les notifications.</string>
+    <string name="home_channels">Canaux</string>
+    <string name="home_direct">Messages directs</string>
+    <string name="typing_dm">Écrit…</string>
+    <string name="typing_one">%1$s écrit…</string>
+    <string name="typing_unknown">Quelqu’un écrit…</string>
+    <string name="typing_pair">%1$s et %2$s écrivent…</string>
+    <string name="typing_many">Plusieurs personnes écrivent…</string>
+</resources>

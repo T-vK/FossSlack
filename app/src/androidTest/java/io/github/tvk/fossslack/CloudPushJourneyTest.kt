@@ -5,6 +5,7 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.app.job.JobScheduler
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -78,6 +79,10 @@ class CloudPushJourneyTest {
     @Test fun onlyVerifiedPushStopsTheListenerAndWakesForAuthenticatedMessageContent() {
         check(state.account == null && !state.checkingLogin && !state.alerts && !state.keepActive &&
             app.cloud == null && jobs().isEmpty()) { "Run on an isolated test install." }
+        check(app.store.load() == null)
+        val choices = app.getSharedPreferences("notification_choices", Context.MODE_PRIVATE)
+        val key = app.store.roomHash(Account("", TEAM, "", "U1"), "delivery")
+        var supported = false
         val receiver = app.packageManager.getReceiverInfo(ComponentName(app, PushReceiver::class.java), 0)
         assertEquals("com.google.android.c2dm.permission.SEND", receiver.permission)
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -86,8 +91,9 @@ class CloudPushJourneyTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         try {
             instrumentation.runOnMainSync {
+                app.store.save(Session.native("xoxs-offline-fixture", TEAM))
                 app.cloud = CloudPush(
-                    scope, TEAM, SlackPushApi(rpc), available = { true }, register = { "offline-fixture" },
+                    scope, TEAM, SlackPushApi(rpc), available = { supported }, register = { "offline-fixture" },
                     workProfile = { false }, save = {}, schedule = app.pushJobs::recovery,
                     changed = app.controller::pushState,
                 )
@@ -95,9 +101,11 @@ class CloudPushJourneyTest {
             }
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 await("the DM room") { state.inbox?.rooms?.singleOrNull()?.id == DM }
-                scenario.onActivity { it.alerts(true) }
-                await("the polling service") { state.alerts && listener() }
-                scenario.onActivity { it.cloudPush(true) }
+                await("automatic FCM fallback to polling") {
+                    state.alerts && listener() && state.push == PushState.UNAVAILABLE && !state.realTime
+                }
+                assertFalse(rpc.requested)
+                scenario.onActivity { supported = true; it.cloudPush(true) }
                 await("a test challenge") { state.push == PushState.TESTING && rpc.requested }
                 receive(team = "TOTHER", test = TEST)
                 receive(test = "wrong-challenge")
@@ -161,6 +169,8 @@ class CloudPushJourneyTest {
                 app.stopService(Intent(app, PushTestService::class.java))
                 manager.cancel(TEST_ALERT_ID)
                 app.controller.restore(null)
+                app.store.clear()
+                choices.edit().remove("$key.enabled").remove("$key.method").remove("$key.warn").apply()
                 manager.cancel(DM, ALERT_ID)
                 scope.cancel()
             }

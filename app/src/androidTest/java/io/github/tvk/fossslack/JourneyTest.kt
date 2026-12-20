@@ -178,6 +178,7 @@ class JourneyTest {
             controller.restore(SlackClient(rpc, notificationPrefs = SlackNotificationPrefs(rpc)))
         }
         fun choose(mode: String) {
+            ui.onNodeWithTag("chat-more").performClick()
             ui.onNodeWithTag("room-notifications").performClick()
             ui.onNodeWithTag("room-notify-$mode").performScrollTo().performClick()
             ui.onNodeWithTag("back").performClick()

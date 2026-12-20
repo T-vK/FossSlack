@@ -1,0 +1,18 @@
+<resources>
+    <string name="open_chat">Open chat</string>
+    <string name="chat_options">Chat options</string>
+    <string name="order_title">Sort Home by</string>
+    <string name="order_recent">Recent activity</string>
+    <string name="order_name">Name (A–Z)</string>
+    <string name="order_unread">Unread first</string>
+    <string name="home_group">Group chats</string>
+    <string name="group_hint">Favorites, channels, then direct messages. Sort each group separately.</string>
+    <string name="archive_hint">Keep muted chats in Archive. Turn off to show them on Home without unmuting them.</string>
+    <string name="home_channels">Channels</string>
+    <string name="home_direct">Direct messages</string>
+    <string name="typing_dm">Typing…</string>
+    <string name="typing_one">%1$s is typing…</string>
+    <string name="typing_unknown">Someone is typing…</string>
+    <string name="typing_pair">%1$s and %2$s are typing…</string>
+    <string name="typing_many">Several people are typing…</string>
+</resources>

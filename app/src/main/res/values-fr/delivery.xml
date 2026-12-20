@@ -1,7 +1,7 @@
 <resources>
     <string name="delivery_method">Mode de réception</string>
     <string name="delivery_checks">Vérifications périodiques</string>
-    <string name="delivery_checks_hint">Interroge Slack sans les services Google. Les messages peuvent arriver en retard.</string>
+    <string name="delivery_checks_hint">Interroge Slack environ toutes les 15 secondes sans services Google. Android peut retarder les vérifications en veille.</string>
     <string name="delivery_test">Tester FCM dans 10 secondes</string>
     <string name="delivery_countdown">Verrouillez votre téléphone. Ce test est privé.</string>
     <string name="delivery_testing">Test de réception FCM…</string>
@@ -11,4 +11,9 @@
     <string name="delivery_failed">Échec du test avec Slack. Vérifiez la connexion et réessayez.</string>
     <string name="delivery_timeout">Aucune notification reçue. Vérifiez les services Play ou microG, ou changez de mode de réception.</string>
     <string name="delivery_blocked">Vérifiez les autorisations de notification et les services Play ou microG.</string>
+    <string name="delivery_disconnect">Alerter en cas de déconnexion</string>
+    <string name="delivery_disconnect_hint">Me prévenir après 30 secondes sans connexion à Slack.</string>
+    <string name="delivery_restore_power">Activer l’optimisation de la batterie</string>
+    <string name="delivery_restore_manual">Dans les paramètres Android, sélectionnez FossSlack et choisissez une utilisation optimisée de la batterie.</string>
+    <string name="delivery_active_power">Même avec la notification, Android peut suspendre la connexion du mode Actif en veille. L’utilisation sans restriction de la batterie peut aider.</string>
 </resources>

@@ -1,0 +1,15 @@
+<resources>
+    <string name="search_messages">Rechercher des messages</string>
+    <string name="browse_channels">Parcourir les canaux</string>
+    <string name="invite_people">Ajouter des personnes</string>
+    <string name="search_empty">Aucun message trouvé</string>
+    <string name="search_more">Plus de résultats</string>
+    <string name="search_latest">Récents</string>
+    <string name="discovery_member">Une personne sélectionnée est déjà membre de ce canal. Rouvrez la liste pour l’actualiser.</string>
+    <string name="discovery_rate">Slack limite les requêtes. Réessayez plus tard.</string>
+    <string name="discovery_failure">Slack n’a pas pu terminer la demande. Vérifiez la conversation avant de réessayer.</string>
+    <string name="discovery_no_channels">Aucun canal public correspondant à rejoindre</string>
+    <string name="discovery_join">Rejoindre</string>
+    <string name="discovery_no_people">Aucune personne correspondante à ajouter</string>
+    <string name="discovery_confirm">Ajouter ces personnes à %1$s ?</string>
+</resources>

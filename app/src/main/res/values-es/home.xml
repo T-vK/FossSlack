@@ -1,0 +1,18 @@
+<resources>
+    <string name="open_chat">Abrir chat</string>
+    <string name="chat_options">Opciones de chat</string>
+    <string name="order_title">Ordenar Inicio por</string>
+    <string name="order_recent">Actividad reciente</string>
+    <string name="order_name">Nombre (A–Z)</string>
+    <string name="order_unread">No leídos primero</string>
+    <string name="home_group">Agrupar chats</string>
+    <string name="group_hint">Favoritos, canales y mensajes directos. El orden se aplica a cada grupo.</string>
+    <string name="archive_hint">Guardar los chats silenciados en el archivo. Desactiva esta opción para verlos en Inicio sin reactivar las notificaciones.</string>
+    <string name="home_channels">Canales</string>
+    <string name="home_direct">Mensajes directos</string>
+    <string name="typing_dm">Escribiendo…</string>
+    <string name="typing_one">%1$s está escribiendo…</string>
+    <string name="typing_unknown">Alguien está escribiendo…</string>
+    <string name="typing_pair">%1$s y %2$s están escribiendo…</string>
+    <string name="typing_many">Varias personas están escribiendo…</string>
+</resources>

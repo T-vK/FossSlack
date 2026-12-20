@@ -37,6 +37,7 @@ internal class Controller(
     private val mutable = MutableStateFlow(Screen())
     val state = mutable.asStateFlow()
     private val screen get() = state.value
+    private val typing = TypingTracker { people -> mutable.update { it.copy(typing = people) } }
     private var slack: Slack? = null
     private var visible = false
     private var running = false
@@ -61,6 +62,7 @@ internal class Controller(
     private var liveReload: Job? = null
     private var reloadAgain = false
     private val historyLock = Mutex()
+    private val pendingChanges = mutableMapOf<String, String>()
     private val lastMarked = mutableMapOf<String, String>()
     private var transientProblem: UiError? = null
     private val statusLock = Mutex()
@@ -76,6 +78,7 @@ internal class Controller(
     fun restore(
         client: Slack?, alerts: Boolean = false, realTime: Boolean = false, keepActive: Boolean = false,
         push: PushState = PushState.OFF, activeUntil: Long? = null,
+        warnOnDisconnect: Boolean = false,
     ) {
         if (screen.account != null) notificationRoom = null
         reset()
@@ -86,6 +89,7 @@ internal class Controller(
         val active = keepActive && (activeUntil == null || activeUntil > clock())
         if (!active && keepActive) rememberActive(false, null)
         mutable.update { it.copy(scheduled = schedule?.read(), realTime = alerts && realTime && !push.enabled,
+            warnOnDisconnect = warnOnDisconnect,
             keepActive = active, activeUntil = activeUntil.takeIf { active }, push = if (alerts) push else PushState.OFF) }
         scheduleAuto()
         previews = ChatPreviews(
@@ -98,6 +102,7 @@ internal class Controller(
     }
 
     private fun reset() {
+        typing.clear()
         slack?.connection?.keepActive(false)
         jobs.cancel()
         jobs = SupervisorJob(scope.coroutineContext[Job])
@@ -117,6 +122,7 @@ internal class Controller(
         archive.clear()
         roomHistory = emptyList()
         drafts.clear()
+        pendingChanges.clear()
         sending.clear()
         lastMarked.clear()
         transientProblem = null
@@ -147,6 +153,8 @@ internal class Controller(
             "invalid_status", "invalid_emoji", "status_text_too_long" -> UiError(R.string.error_invalid_status)
             "schedule_failed" -> UiError(R.string.error_schedule)
             "msg_too_long" -> UiError(R.string.error_too_long)
+            "cant_update_message", "cant_delete_message", "edit_window_closed", "not_allowed",
+            "restricted_action_read_only_channel", "not_pinnable" -> UiError(R.string.error_denied)
             else -> uploadError(e.code)?.let { UiError(it) } ?: UiError(R.string.error_failed, e.code)
         }
         if (automatic) transientProblem = text
@@ -161,6 +169,7 @@ internal class Controller(
         watchScheduledStatus()
         if (visible && screen.status != null) loadStatus()
         if (!visible) {
+            typing.clear()
             liveReload?.cancel()
             previews?.stop()
             slack?.connection?.observeMembers(emptySet())
@@ -226,6 +235,7 @@ internal class Controller(
             val inboxChanges = Channel<Unit>(Channel.CONFLATED)
             val status = launch {
                 connection.connected?.collect { up ->
+                    if (!up) typing.clear()
                     mutable.update { it.copy(connected = up) }
                     updateMemberPresence(if (up) connection.memberPresence?.value.orEmpty() else emptyMap())
                     if (up && screen.realTime && screen.backgroundPolling) inboxChanges.trySend(Unit)
@@ -291,6 +301,7 @@ internal class Controller(
                 availability.cancel()
                 members.cancel()
                 if (isActive) {
+                    typing.clear()
                     mutable.update { it.copy(connected = false, livePresence = null) }
                     updateMemberPresence(emptyMap())
                 }
@@ -337,6 +348,10 @@ internal class Controller(
         rememberRealTime(enabled)
         mutable.update { it.copy(realTime = enabled) }
         slack?.let(::syncSocket)
+    }
+
+    fun warnOnDisconnect(enabled: Boolean) {
+        mutable.update { it.copy(warnOnDisconnect = enabled) }
     }
 
     fun deliveryTest(value: DeliveryTest) {
@@ -605,6 +620,16 @@ internal class Controller(
     private fun receive(client: Slack, event: JsonObject) {
         val me = screen.account?.userId ?: return
         val id = (event["channel"] as? JsonPrimitive)?.contentOrNull ?: return
+        val actor = (event["user"] as? JsonPrimitive)?.contentOrNull
+        val parent = (event["thread_ts"] as? JsonPrimitive)?.contentOrNull
+        if ((event["type"] as? JsonPrimitive)?.contentOrNull == "user_typing") {
+            if (visible && actor != null && actor != me &&
+                (screen.room?.id == id || screen.inbox?.rooms?.any { it.id == id } == true)) {
+                typing.pulse(CoroutineScope(scope.coroutineContext + jobs), Typist(id, actor, parent))
+            }
+            return
+        }
+        if (actor != null) typing.posted(id, actor, parent)
         val message = client.liveMessage(event, me) ?: return
         val thread = message.threadTs?.takeUnless { it == message.id }
         val broadcast = (event["subtype"] as? JsonPrimitive)?.contentOrNull == "thread_broadcast"
@@ -645,6 +670,23 @@ internal class Controller(
         roomHistory = emptyList()
         // Resolve even an old parent through conversations.replies. Do not mark the channel read.
         show(room, Message(thread, "", "", false), emptyList())
+    }
+
+    // The dialog can outlive the session that opened it. Never send its query,
+    // channel or recipient IDs through a replacement account.
+    fun discovery(account: Account): Discovery? {
+        val owner = jobs
+        val client = slack ?: return null
+        if (screen.account != account) return null
+        return ScopedDiscovery(client.discovery ?: return null,
+            active = { owner === jobs && owner.isActive && screen.account == account },
+            joined = { room ->
+                val joined = archive.apply(account, room, screen.inbox?.rooms?.find { it.id == room.id })
+                mutable.update { state ->
+                    state.copy(inbox = state.inbox?.let { it.copy(rooms = (listOf(joined) + it.rooms).distinctBy(Room::id)) })
+                }
+            },
+        )
     }
 
     fun startDirect(contact: Contact) {
@@ -698,6 +740,7 @@ internal class Controller(
         liveReload?.cancel()
         mutable.update {
             it.copy(room = room, thread = parent, messages = messages, draft = draft?.text.orEmpty(),
+                changingMessage = pendingChanges[room.id],
                 attachments = draft?.files.orEmpty(), pendingCommand = null, commandReceipt = null,
                 sending = key in sending, loading = true, error = null)
         }
@@ -803,6 +846,7 @@ internal class Controller(
         roomHistory = emptyList()
         mutable.update {
             it.copy(room = null, thread = null, messages = emptyList(), loading = false, draft = "", sending = false,
+                changingMessage = null,
                 attachments = emptyList(), pendingCommand = null, commandReceipt = null)
         }
         monitor()
@@ -828,6 +872,54 @@ internal class Controller(
         if (key in sending) return
         if (text.isEmpty() && files.isEmpty()) drafts.remove(key) else drafts[key] = Draft(text, files)
         mutable.update { it.copy(draft = text, attachments = files, pendingCommand = null, commandReceipt = null) }
+    }
+
+    fun changeMessage(message: Message, action: MessageAction) {
+        val client = slack ?: return
+        val key = target ?: return
+        val account = screen.account ?: return
+        if (key.roomId in pendingChanges) return
+        val current = screen.thread?.takeIf { it.id == message.id }
+            ?: screen.messages.find { it.id == message.id } ?: return
+        if (current !== message) return
+        if ((action is MessageAction.Edit || action == MessageAction.Delete) && !current.canModify(account.userId)) return
+        if (action is MessageAction.Forward && (action.destination.id == key.roomId ||
+                screen.inbox?.rooms?.none { it.id == action.destination.id && it.title == action.destination.title } != false)) return
+        pendingChanges[key.roomId] = current.id
+        mutable.update { it.copy(changingMessage = current.id, error = null) }
+        scope.launch(jobs) {
+            try {
+                val changed = client.changeMessage(key.roomId, current, action)
+                currentCoroutineContext().ensureActive()
+                if (action is MessageAction.Forward) return@launch
+                historyLock.withLock {
+                    if (target?.roomId != key.roomId) return@withLock
+                    fun patch(item: Message): Message? = when {
+                        item.id == current.id -> changed?.let { item.withChange(action, it) }
+                        changed == null && key.threadTs == item.id -> item.copy(replyCount = (item.replyCount - 1).coerceAtLeast(0))
+                        else -> item
+                    }
+                    roomHistory = roomHistory.mapNotNull(::patch)
+                    if (changed == null && screen.thread?.id == current.id) {
+                        back()
+                    } else {
+                        mutable.update { it.copy(messages = it.messages.mapNotNull(::patch), thread = it.thread?.let(::patch)) }
+                    }
+                    if (action == MessageAction.Delete || action is MessageAction.Edit) updateRoom(key.roomId) { room ->
+                        if (room.latest != current.id) room else room.copy(
+                            preview = changed?.summary(room.id).orEmpty(), previewParts = changed?.previewParts() ?: PreviewParts(),
+                        )
+                    }
+                }
+            } catch (e: SlackError) {
+                problem(e, source = key)
+            } finally {
+                if (slack === client && currentCoroutineContext().isActive) {
+                    pendingChanges.remove(key.roomId)
+                    if (target?.roomId == key.roomId) mutable.update { it.copy(changingMessage = null) }
+                }
+            }
+        }
     }
 
     fun send() {

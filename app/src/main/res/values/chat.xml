@@ -2,7 +2,6 @@
 <resources>
     <string name="chat_dismiss_error">Dismiss error</string>
     <string name="chat_back">Back</string>
-    <string name="chat_refresh">Refresh</string>
     <string name="chat_close">Close</string>
 
     <string name="chat_welcome">Your channels, direct messages and mentions in one lightweight Slack client.</string>
@@ -47,8 +46,8 @@
     <string name="chat_channel_connection">Connection warnings</string>
     <string name="chat_connected">Connected to Slack</string>
     <string name="chat_reconnecting">Reconnecting to Slack…</string>
-    <string name="chat_realtime_alerts">%1$s · Live connection</string>
-    <string name="chat_background_alerts">%1$s · Periodic checks</string>
+    <string name="chat_realtime_alerts">%1$s · WebSockets</string>
+    <string name="chat_background_alerts">%1$s · Polling</string>
     <string name="chat_checking_missed">Connecting to Slack · Checking for missed messages</string>
     <string name="chat_checking_messages">Checking for direct messages and mentions</string>
     <string name="chat_active_on">Active mode is on</string>
@@ -59,7 +58,7 @@
     <string name="chat_new_message">New message</string>
     <string name="chat_channel_message">%1$s in #%2$s</string>
     <string name="chat_connection_lost">Slack connection lost</string>
-    <string name="chat_offline">Offline for 30 seconds. Real-time alerts may be delayed. Retrying…</string>
+    <string name="chat_offline">Disconnected from Slack for 30 seconds. Reconnecting…</string>
 
     <string name="chat_notify_title">Chat notifications</string>
     <string name="chat_notify_local">Changes apply only to FossSlack on this phone.</string>

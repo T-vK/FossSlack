@@ -1,0 +1,4 @@
+• New accounts try cloud messaging first. Choose WebSockets or polling, manage battery use and opt into disconnect warnings.
+• Search messages, join channels, invite people and see who’s typing.
+• Copy, edit, delete, react, pin or forward a link. Code blocks preserve indentation.
+• Hold a chat for options. Customize Home sorting, grouping and Archive.

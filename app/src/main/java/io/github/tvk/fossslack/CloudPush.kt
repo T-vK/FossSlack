@@ -34,6 +34,7 @@ internal class CloudPush(
     private val changed: (PushState) -> Unit,
     private val operations: Mutex = Mutex(),
     private val clock: () -> Long = System::currentTimeMillis,
+    private val nativeSession: Boolean = true,
 ) {
     var state = PushState.OFF
         private set
@@ -71,6 +72,11 @@ internal class CloudPush(
 
     fun enable() {
         if (state.enabled) return
+        // A web session cannot register a Slack push address. Avoid contacting Google.
+        if (!nativeSession) {
+            publish(PushState.SESSION_UNSUPPORTED)
+            return
+        }
         publish(PushState.TESTING)
         attempt = scope.launch { enroll() }
     }

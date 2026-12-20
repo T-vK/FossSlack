@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="message_copy_code">Code kopieren</string>
+    <string name="message_pinned">Angeheftet</string>
+    <string name="message_actions">Nachrichtenoptionen</string>
+    <string name="message_copy">Nachricht kopieren</string>
+    <string name="message_react">Reaktion hinzufügen</string>
+    <string name="message_pin">Nachricht anheften</string>
+    <string name="message_unpin">Nachricht lösen</string>
+    <string name="message_forward">Weiterleiten</string>
+    <string name="message_edit">Nachricht bearbeiten</string>
+    <string name="message_delete">Nachricht löschen</string>
+    <string name="message_dm">Direktnachricht senden</string>
+    <string name="message_copy_name">Namen kopieren</string>
+    <string name="message_save">Änderungen speichern</string>
+    <string name="message_delete_question">Diese Nachricht endgültig löschen?</string>
+    <string name="message_destination">Chat suchen</string>
+    <string name="message_no_destinations">Keine passenden Chats</string>
+    <string name="message_forward_question">An %1$s weiterleiten?</string>
+    <string name="message_link_only">Nur Personen mit Zugriff auf den ursprünglichen Chat können den geteilten Link öffnen.</string>
+</resources>

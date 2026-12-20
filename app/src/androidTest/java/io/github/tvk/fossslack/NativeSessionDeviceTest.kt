@@ -11,6 +11,56 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class NativeSessionDeviceTest {
+    @Test fun deliveryDefaultsAndLegacyChoicesAreScopedToTheSignedInMember() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = SessionStore(context)
+        val choices = context.getSharedPreferences("notification_choices", Context.MODE_PRIVATE)
+        check(store.load() == null) { "Run on an isolated test install." }
+        val session = Session.native("xoxs-delivery-fixture", "TDELIVERY")
+        val first = Account("Example", session.teamId, "A", "UDELIVERY1")
+        val second = first.copy(userId = "UDELIVERY2")
+        val third = first.copy(userId = "UDELIVERY3")
+        try {
+            store.save(session)
+            assertEquals(DeliveryMethod.CLOUD, store.initialDelivery(first, PushState.OFF))
+            assertFalse(store.warnOnDisconnect)
+            store.alerts = false // permission denied or explicit opt-out
+            assertNull(store.initialDelivery(first, PushState.OFF))
+            store.save(session)
+            assertNull(store.initialDelivery(first, PushState.OFF))
+
+            store.save(session)
+            store.alerts = true // old format without a method preference
+            store.realTime = true
+            assertNull(store.initialDelivery(second, PushState.OFF))
+            assertEquals(DeliveryMethod.WEBSOCKETS, store.preferredDelivery)
+            store.warnOnDisconnect = true
+            store.saveActive(true, System.currentTimeMillis() + 60_000)
+            val cold = SessionStore(context)
+            cold.endPreviousActiveSession()
+            assertFalse(cold.keepActive)
+            assertNull(cold.activeUntil)
+            assertTrue(cold.alerts && cold.realTime && cold.warnOnDisconnect)
+
+            store.save(session)
+            store.alerts = true
+            assertNull(store.initialDelivery(third, PushState.OFF))
+            assertEquals(DeliveryMethod.POLLING, store.preferredDelivery)
+            assertFalse(store.warnOnDisconnect)
+            store.save(session)
+            assertEquals(DeliveryMethod.WEBSOCKETS, store.initialDelivery(second, PushState.OFF))
+            assertTrue(store.warnOnDisconnect)
+            assertFalse(choices.all.toString().contains(session.teamId))
+            assertFalse(choices.all.toString().contains(session.token))
+        } finally {
+            InstrumentationRegistry.getInstrumentation().runOnMainSync { store.clear() }
+            for (member in listOf(first, second, third)) {
+                val key = store.roomHash(member, "delivery")
+                choices.edit().remove("$key.enabled").remove("$key.method").remove("$key.warn").apply()
+            }
+        }
+    }
+
     @Test fun nativeAndLegacyRecordsReplaceEachOtherAndCannotSurviveTamperingOrLogout() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val store = SessionStore(context)

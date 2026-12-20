@@ -130,6 +130,39 @@ class RealTimeJourneyTest {
             scenario.moveToState(Lifecycle.State.RESUMED)
         }
 
+    @Test fun deniedNotificationPermissionStartsNeitherAListenerNorAnEnrollment() =
+        withWorkspace { scenario, _, _ ->
+            scenario.onActivity { it.notificationPermissionResult(false) }
+            val state = controller.state.value
+            assertEquals(R.string.error_permissions, state.error?.resource)
+            assertFalse(state.alerts || state.keepActive || state.push.enabled)
+            assertNull(service())
+        }
+
+    @Test fun dismissingActiveAfterAListenerRestartKeepsMessageDeliveryRunning() =
+        withWorkspace { scenario, socket, _ ->
+            scenario.onActivity {
+                it.realTime(true)
+                it.setPresence(Presence.ACTIVE, 10)
+            }
+            await("the combined Active and WebSocket notification") {
+                controller.state.value.realTime && socket.keepingActive && service()?.deleteIntent != null
+            }
+            scenario.onActivity { app.stopService(Intent(app, AlertService::class.java)) }
+            await("the listener to stop") { service() == null }
+            scenario.onActivity { app.startForegroundService(Intent(app, AlertService::class.java)) }
+            await("the restarted listener") { service()?.deleteIntent != null }
+            scenario.moveToState(Lifecycle.State.CREATED)
+            requireNotNull(service()?.deleteIntent).send()
+            await("Auto with continued WebSocket alerts") {
+                val state = controller.state.value
+                !state.keepActive && !socket.keepingActive && state.realTime && state.alerts && state.connected &&
+                    service()?.actions?.size == 1 && service()?.deleteIntent == null
+            }
+            assertNull(SessionStore(app).activeUntil)
+            scenario.moveToState(Lifecycle.State.RESUMED)
+        }
+
     @Test fun restoredActiveTimerStopsTheServiceWhileTheActivityIsInTheBackground() =
         withWorkspace { scenario, _, rpc ->
             val saved = SessionStore(app)
@@ -162,6 +195,8 @@ class RealTimeJourneyTest {
             scenario.onActivity {
                 controller.enableAlerts()
                 controller.realTime(true)
+                assertFalse(controller.state.value.warnOnDisconnect)
+                it.warnOnDisconnect(true)
                 app.startForegroundService(Intent(app, AlertService::class.java))
             }
             await("the foreground service") { service() != null && controller.state.value.realTime }

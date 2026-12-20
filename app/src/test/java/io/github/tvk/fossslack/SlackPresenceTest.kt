@@ -412,6 +412,33 @@ class SlackPresenceTest {
         }
     }
 
+    @Test fun validTypingEventsReachTheUiWithoutPollingHistory() = runBlocking {
+        withTimeout(5_000) {
+            upgrade()
+            presence.observeSelf("U1")
+            val frames = Channel<JsonObject>(Channel.UNLIMITED)
+            val changes = Channel<String>(Channel.UNLIMITED)
+            val collector = launch { presence.events.collect { frames.send(it) } }
+            val watcher = launch { presence.changes.collect { changes.send(it) } }
+            val connected = Channel<Unit>(Channel.CONFLATED)
+            val job = launch { presence.connect { connected.trySend(Unit) } }
+            val peer = opened.receive()
+            peer.send("""{"type":"user_typing","channel":"C1","user":"U3"}""")
+            peer.send("""{"type":"hello"}""")
+            connected.receive()
+            peer.send("""{"type":"user_typing","channel":"C1","user":"U1"}""")
+            peer.send("""{"type":"user_typing","channel":"C1","user":"U2","thread_ts":"invalid"}""")
+            peer.send("""{"type":"user_typing","channel":"bad","user":"U2"}""")
+            val valid = """{"type":"user_typing","channel":"C1","user":"U2","thread_ts":"5.4"}"""
+            peer.send(valid)
+            assertEquals(Json.parseToJsonElement(valid), frames.receive())
+            assertTrue(changes.tryReceive().isFailure)
+            job.cancelAndJoin()
+            collector.cancelAndJoin()
+            watcher.cancelAndJoin()
+        }
+    }
+
     @Test fun backgroundReceivesValidatedMessagesButOnlyFocusAndLiveInputSignalActivity() = runBlocking {
         withTimeout(5_000) {
             upgrade()

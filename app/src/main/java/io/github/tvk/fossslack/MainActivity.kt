@@ -29,7 +29,7 @@ import kotlinx.coroutines.*
 
 class FossSlackApp : Application() {
     private val job = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val store by lazy { SessionStore(this) }
+    internal val store by lazy { SessionStore(this) }
     private val notifications get() = requireNotNull(getSystemService(NotificationManager::class.java))
     internal var media by mutableStateOf<WorkspaceMedia?>(null)
         private set
@@ -66,6 +66,7 @@ class FossSlackApp : Application() {
             schedule = pushJobs::recovery,
             changed = ::pushChanged,
             operations = pushOperations,
+            nativeSession = session.isNative,
         )
     }
 
@@ -115,13 +116,15 @@ class FossSlackApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        store.endPreviousActiveSession()
         runCatching { store.load() }.fold(
             onSuccess = { session ->
                 cloud = session?.let(::pushClient)
                 val push = if (session != null && store.alerts) {
                     cloud?.restore(store.loadPush(session)) ?: PushState.OFF
                 } else PushState.OFF
-                controller.restore(session?.let(::client), store.alerts, store.realTime, store.keepActive, push, store.activeUntil)
+                controller.restore(session?.let(::client), store.alerts, store.realTime,
+                    push = push, warnOnDisconnect = store.warnOnDisconnect)
                 if (store.alerts && push != PushState.OFF && !push.enabled) runCatching { pushJobs.recovery(true) }
             },
             onFailure = {
@@ -187,18 +190,29 @@ class MainActivity : ComponentActivity(), Actions {
     private val controller get() = app.controller
     private var signingIn by mutableStateOf(false)
     private var selectedAccountId: String? = null
-    private var requestLive = false
+    private var requestedMethod = DeliveryMethod.CLOUD
+    private var requestingPermission = false
     private var requestActive = false
     private var activeMinutes: Int? = null
     private var resumedSinceStart = false
-    private val requestPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+    private val requestPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(), ::notificationPermissionResult,
+    )
+
+    internal fun notificationPermissionResult(allowed: Boolean) {
+        requestingPermission = false
         if (allowed) applyBackgroundRequest()
-        else controller.error(UiError(R.string.error_permissions))
+        else {
+            if (!requestActive && !controller.state.value.alerts) app.store.alerts = false
+            controller.error(UiError(R.string.error_permissions))
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        requestLive = savedInstanceState?.getBoolean("requestLive") == true
+        requestedMethod = DeliveryMethod.entries.find { it.name == savedInstanceState?.getString("requestedMethod") }
+            ?: DeliveryMethod.CLOUD
+        requestingPermission = savedInstanceState?.getBoolean("requestingPermission") == true
         requestActive = savedInstanceState?.getBoolean("requestActive") == true
         activeMinutes = savedInstanceState?.getInt("activeMinutes")?.takeIf { it > 0 }
         signingIn = savedInstanceState?.getBoolean("signIn") == true
@@ -219,6 +233,18 @@ class MainActivity : ComponentActivity(), Actions {
         }
         setContent {
             val state by controller.state.collectAsStateWithLifecycle()
+            val account = state.account
+            LaunchedEffect(account?.teamId, account?.userId, signingIn) {
+                if (account != null && !signingIn && app.cloud != null) {
+                    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                        if (!requestingPermission && controller.state.value.account == account) {
+                            val initial = app.store.initialDelivery(account, controller.state.value.push)
+                            controller.warnOnDisconnect(app.store.warnOnDisconnect)
+                            if (initial != null) requestAlerts(initial)
+                        }
+                    }
+                }
+            }
             val dark = appearance.mode.isDark(isSystemInDarkTheme())
             // Slack's workspace form and web sign-in always have a light surface.
             DisposableEffect(signingIn, dark) {
@@ -250,7 +276,8 @@ class MainActivity : ComponentActivity(), Actions {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("signIn", signingIn)
-        outState.putBoolean("requestLive", requestLive)
+        outState.putString("requestedMethod", requestedMethod.name)
+        outState.putBoolean("requestingPermission", requestingPermission)
         outState.putBoolean("requestActive", requestActive)
         activeMinutes?.let { outState.putInt("activeMinutes", it) }
         super.onSaveInstanceState(outState)
@@ -301,19 +328,24 @@ class MainActivity : ComponentActivity(), Actions {
 
     private fun applyBackgroundRequest() {
         if (!requestActive && !canShowMessages()) {
+            if (!controller.state.value.alerts) app.store.alerts = false
             controller.error(UiError(R.string.error_messages_channel))
             return
         }
-        if (!canShowListener()) {
+        val listener = canShowListener()
+        if (!listener && (requestActive || requestedMethod != DeliveryMethod.CLOUD)) {
+            if (!requestActive && !controller.state.value.alerts) app.store.alerts = false
             controller.error(UiError(R.string.error_channel))
             return
         }
         if (requestActive) {
             controller.setPresence(Presence.ACTIVE, activeMinutes, ::startListener)
         } else {
+            app.store.preferredDelivery = requestedMethod
             controller.enableAlerts()
-            controller.realTime(requestLive)
-            startListener()
+            controller.realTime(requestedMethod == DeliveryMethod.WEBSOCKETS)
+            if (requestedMethod == DeliveryMethod.CLOUD) cloudPush(true)
+            if (listener && controller.state.value.needsService) startListener()
         }
     }
 
@@ -359,6 +391,7 @@ class MainActivity : ComponentActivity(), Actions {
                 controller.error(UiError(R.string.error_messages_channel))
                 return
             }
+            app.store.preferredDelivery = DeliveryMethod.CLOUD
             app.cloud?.enable() ?: controller.pushState(PushState.UNAVAILABLE)
         } else {
             // Confirm the replacement listener can start before removing a working push registration.
@@ -372,7 +405,16 @@ class MainActivity : ComponentActivity(), Actions {
     }
 
     override fun realTime(enabled: Boolean) {
-        if (enabled) requestAlerts(live = true) else controller.realTime(false)
+        if (enabled) requestAlerts(DeliveryMethod.WEBSOCKETS)
+        else if (!controller.state.value.push.enabled) {
+            app.store.preferredDelivery = DeliveryMethod.POLLING
+            controller.realTime(false)
+        }
+    }
+
+    override fun warnOnDisconnect(enabled: Boolean) {
+        app.store.warnOnDisconnect = enabled
+        controller.warnOnDisconnect(enabled)
     }
 
     override fun toggleFavorite(room: Room) = controller.toggleFavorite(room)
@@ -380,13 +422,15 @@ class MainActivity : ComponentActivity(), Actions {
     override fun moveFavorite(roomId: String, beforeId: String?) = controller.moveFavorite(roomId, beforeId)
 
     override fun alerts(enabled: Boolean) {
-        if (enabled) requestAlerts(live = false) else controller.disableAlerts()
+        if (enabled) requestAlerts(app.store.preferredDelivery) else controller.disableAlerts()
     }
 
-    private fun requestAlerts(live: Boolean, active: Boolean = false) {
-        requestLive = live
+    private fun requestAlerts(method: DeliveryMethod = DeliveryMethod.CLOUD, active: Boolean = false) {
+        if (requestingPermission) return
+        requestedMethod = method
         requestActive = active
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestingPermission = true
             requestPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else applyBackgroundRequest()
     }
@@ -415,6 +459,7 @@ class MainActivity : ComponentActivity(), Actions {
     }
 
     override fun logout() = controller.logout()
+    override fun discovery(account: Account) = controller.discovery(account)
     override fun open(room: Room) = controller.open(room)
     override fun openThread(message: Message) = controller.openThread(message)
     override fun startDirect(contact: Contact) = controller.startDirect(contact)
@@ -427,11 +472,12 @@ class MainActivity : ComponentActivity(), Actions {
     override fun addAttachments(files: List<UploadAttachment>) = controller.addAttachments(files)
     override fun removeAttachment(file: UploadAttachment) = controller.removeAttachment(file)
     override fun send() = controller.send()
+    override fun changeMessage(message: Message, action: MessageAction) = controller.changeMessage(message, action)
     override fun confirmCommand(command: SlashCommand) = controller.confirmCommand(command)
     override fun dismissCommand() = controller.dismissCommand()
     override fun setPresence(value: Presence, activeMinutes: Int?) {
         this.activeMinutes = activeMinutes
-        if (value == Presence.ACTIVE) requestAlerts(live = false, active = true)
+        if (value == Presence.ACTIVE) requestAlerts(active = true)
         else controller.setPresence(value)
     }
     override fun dismissError() = controller.error(null)

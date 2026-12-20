@@ -44,6 +44,10 @@ data class Message(
     val images: List<SlackImage> = emptyList(),
     val markup: SlackMarkup? = null,
     val avatarUrl: String? = null,
+    val authorId: String? = null,
+    val reactions: List<MessageReaction> = emptyList(),
+    val pinned: Boolean = false,
+    val editSource: String? = null,
 )
 enum class Presence { AUTO, AWAY, ACTIVE }
 internal data class PresenceStatus(val mode: Presence, val active: Boolean)
@@ -78,6 +82,7 @@ fun interface Rpc {
 }
 
 internal interface Slack {
+    val discovery: Discovery? get() = null
     val profile: Profile? get() = null
     val connection: PresenceConnection? get() = null
     suspend fun account(): Account
@@ -89,6 +94,8 @@ internal interface Slack {
     /** Parent when returned by Slack, followed by replies in chronological order. */
     suspend fun replies(roomId: String, threadTs: String, after: String? = null): List<Message>
     suspend fun send(roomId: String, text: String, threadTs: String? = null)
+    suspend fun changeMessage(roomId: String, message: Message, action: MessageAction): Message? =
+        throw SlackError("unknown_method")
     suspend fun upload(roomId: String, text: String, threadTs: String?, files: List<UploadAttachment>): Unit =
         throw SlackError("unknown_method")
     suspend fun command(command: SlashCommand): CommandReceipt = throw SlackError("unknown_method")
@@ -112,6 +119,8 @@ data class Screen(
     val inbox: Inbox? = null,
     val room: Room? = null,
     val messages: List<Message> = emptyList(),
+    val typing: Set<Typist> = emptySet(),
+    val changingMessage: String? = null,
     val loading: Boolean = false,
     val sending: Boolean = false,
     val alerts: Boolean = false,
@@ -132,6 +141,7 @@ data class Screen(
     val favorites: Set<String> = emptySet(),
     val favoriteOrder: List<String> = emptyList(),
     val realTime: Boolean = false,
+    val warnOnDisconnect: Boolean = false,
     val push: PushState = PushState.OFF,
     val deliveryTest: DeliveryTest = DeliveryTest.IDLE,
     val connected: Boolean = false,
@@ -145,6 +155,7 @@ data class Screen(
 internal val Screen.backgroundPolling get() = alerts && push != PushState.VERIFIED
 internal val Screen.needsService get() = backgroundPolling || keepActive
 internal val Screen.liveInBackground get() = (backgroundPolling && realTime) || keepActive
+internal val Screen.needsDisconnectWarning get() = warnOnDisconnect && liveInBackground && !connected
 
 // Prefer Slack's own live events while subscribed. The Web API also reports
 // manual Away and remains the fallback before hello and on unsupported workspaces.
@@ -165,6 +176,7 @@ internal fun Screen.orderedFavorites(): List<String> {
 }
 
 interface Actions {
+    fun discovery(account: Account): Discovery? = null
     fun userInteraction() {}
     fun loadStatus() {}
     fun loadStatusPresets() {}
@@ -183,11 +195,13 @@ interface Actions {
     fun addAttachments(files: List<UploadAttachment>) {}
     fun removeAttachment(file: UploadAttachment) {}
     fun send()
+    fun changeMessage(message: Message, action: MessageAction) {}
     fun confirmCommand(command: SlashCommand) {}
     fun dismissCommand() {}
     fun setPresence(value: Presence, activeMinutes: Int? = null)
     fun alerts(enabled: Boolean)
     fun realTime(enabled: Boolean) {}
+    fun warnOnDisconnect(enabled: Boolean) {}
     fun cloudPush(enabled: Boolean) {}
     fun testPush() {}
     fun toggleFavorite(room: Room) {}

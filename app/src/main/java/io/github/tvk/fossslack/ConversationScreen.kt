@@ -2,6 +2,9 @@ package io.github.tvk.fossslack
 
 import android.text.format.DateFormat
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -51,18 +54,17 @@ internal fun Conversation(room: Room, state: Screen, actions: Actions) {
     val roomList = rememberLazyListState()
     val thread = state.thread
     Column(Modifier.fillMaxSize()) {
+        val typing = typingLabel(state, room, thread?.id)
         Bar(
-            if (thread == null) roomName else stringResource(R.string.chat_thread), actions::back, actions::refresh,
-            subtitle = if (thread == null) null else roomName,
-            extraAction = {
-                if (thread == null) RoomNotifications(room) { actions.setNotifyMode(room, it) }
-            },
+            if (thread == null) roomName else stringResource(R.string.chat_thread), actions::back,
+            subtitle = typing ?: roomName.takeIf { thread != null },
+            extraAction = { ChatOverflow(room, state, actions) },
         )
         key(state.account?.userId, room.id, thread?.id) {
             val list = if (thread == null) roomList else rememberLazyListState()
             Surface(Modifier.weight(1f).fillMaxWidth()) {
                 when {
-                    thread != null || state.messages.isNotEmpty() -> Timeline(state, list, actions::openThread)
+                    thread != null || state.messages.isNotEmpty() -> Timeline(state, list, actions)
                     state.loading -> Loading()
                     state.error == null -> Empty(stringResource(R.string.chat_no_messages))
                     else -> Empty(stringResource(R.string.chat_retry))
@@ -78,7 +80,7 @@ private fun Message.timestamp(): ZonedDateTime? = id.substringBefore('.').toLong
 }
 
 @Composable
-private fun Timeline(state: Screen, list: LazyListState, openThread: (Message) -> Unit) {
+private fun Timeline(state: Screen, list: LazyListState, actions: Actions) {
     val thread = state.thread
     // Rooms open on the newest message. A thread opens on the original post.
     val rows = remember(thread, state.messages) {
@@ -135,7 +137,7 @@ private fun Timeline(state: Screen, list: LazyListState, openThread: (Message) -
                             HorizontalDivider(Modifier.weight(1f))
                         }
                     }
-                    MessageRow(message, now?.format(time).orEmpty(), if (thread == null) openThread else null)
+                    MessageRow(message, now?.format(time).orEmpty(), state, actions)
                     if (thread != null && index == 0) {
                         ThreadDivider(state.messages.size, state.loading, state.error != null)
                     }
@@ -173,7 +175,11 @@ private fun ThreadDivider(count: Int, loading: Boolean, failed: Boolean) {
 private fun repliesLabel(count: Int) = pluralStringResource(R.plurals.chat_replies, count, count)
 
 @Composable
-private fun MessageRow(message: Message, time: String, openThread: ((Message) -> Unit)?) {
+internal fun MessageRow(message: Message, time: String, state: Screen, actions: Actions) {
+    val openThread: ((Message) -> Unit)? = if (state.thread == null) actions::openThread else null
+    var menu by remember(message.id) { mutableStateOf<MessageMenu?>(null) }
+    val member = Modifier.clickable { menu = MessageMenu.MEMBER }
+    MessageMenus(menu, message, state, actions) { menu = it }
     val palette = MaterialTheme.colorScheme
     val hasThread = message.replyCount > 0 || (message.threadTs != null && message.threadTs != message.id)
     val highlight = if (message.mentionsMe) Modifier.background(palette.tertiaryContainer.copy(alpha = 0.5f)) else Modifier
@@ -181,7 +187,7 @@ private fun MessageRow(message: Message, time: String, openThread: ((Message) ->
         Modifier.fillMaxWidth().testTag("message-${message.id}").then(highlight).padding(horizontal = 16.dp, vertical = 9.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Avatar(message.author, Modifier.size(36.dp), message.avatarUrl)
+        Avatar(message.author, Modifier.size(36.dp).testTag("message-avatar-${message.id}").then(member), message.avatarUrl)
         Column(Modifier.weight(1f)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -193,11 +199,14 @@ private fun MessageRow(message: Message, time: String, openThread: ((Message) ->
                 ) {
                     Text(
                         if (message.mine) stringResource(R.string.chat_you) else message.author,
-                        Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleSmall,
+                        Modifier.weight(1f, fill = false).testTag("message-author-${message.id}").then(member),
+                        style = MaterialTheme.typography.titleSmall,
                         color = if (message.mine) palette.primary else palette.onSurface,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold,
                     )
                     Text(time, style = MaterialTheme.typography.labelSmall, color = palette.onSurfaceVariant)
+                    if (message.pinned) Icon(Icons.Rounded.PushPin, stringResource(R.string.message_pinned),
+                        Modifier.size(16.dp), tint = palette.primary)
                 }
                 if (openThread != null && !hasThread) {
                     IconButton(
@@ -210,9 +219,18 @@ private fun MessageRow(message: Message, time: String, openThread: ((Message) ->
                         )
                     }
                 }
+                if (state.changingMessage == message.id) {
+                    CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                } else IconButton(
+                    onClick = { menu = MessageMenu.MORE }, enabled = state.changingMessage == null,
+                    modifier = Modifier.size(32.dp).testTag("message-actions-${message.id}"),
+                ) {
+                    Icon(Icons.Rounded.MoreHoriz, stringResource(R.string.message_actions), tint = palette.onSurfaceVariant)
+                }
             }
             SelectionContainer { MessageText(message) }
             MessageImages(message)
+            MessageReactions(message, state.changingMessage == null, actions)
             if (openThread != null && hasThread) {
                 TextButton(
                     modifier = Modifier.testTag("thread-${message.id}"),

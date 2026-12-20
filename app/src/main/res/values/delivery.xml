@@ -1,7 +1,7 @@
 <resources>
     <string name="delivery_method">Delivery method</string>
-    <string name="delivery_checks">Periodic checks</string>
-    <string name="delivery_checks_hint">Checks Slack at intervals without Google services. Messages may be delayed.</string>
+    <string name="delivery_checks">Polling</string>
+    <string name="delivery_checks_hint">Checks Slack about every 15 seconds without Google services. Android may delay checks during sleep.</string>
     <string name="delivery_test">Test FCM in 10 seconds</string>
     <string name="delivery_countdown">Lock your phone now. The test is private.</string>
     <string name="delivery_testing">Testing FCM delivery…</string>
@@ -11,4 +11,9 @@
     <string name="delivery_failed">Couldn’t complete the test with Slack. Check your connection and retry.</string>
     <string name="delivery_timeout">No matching push arrived. Check Play services or microG, or choose another delivery method.</string>
     <string name="delivery_blocked">Check Android notification permissions and Play services or microG.</string>
+    <string name="delivery_disconnect">Warn on disconnect</string>
+    <string name="delivery_disconnect_hint">Notify me if the Slack connection drops for 30 seconds.</string>
+    <string name="delivery_restore_power">Enable battery optimization</string>
+    <string name="delivery_restore_manual">In Android settings, select FossSlack and set battery use to Optimized.</string>
+    <string name="delivery_active_power">Android may pause the Active connection during sleep, even with its notification. Unrestricted battery use can help.</string>
 </resources>

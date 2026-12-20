@@ -49,7 +49,7 @@ internal fun Context.canShowListener(): Boolean {
 
 /** A missing listener notification prevents Active and polling. Verified FCM needs neither. */
 internal fun Controller.stopListenerModes() {
-    if (state.value.push == PushState.VERIFIED) stopActive() else stopBackground()
+    if (state.value.push.enabled) stopActive() else stopBackground()
 }
 
 /** Share one ongoing notification for Active mode and optional message alerts. */
@@ -88,7 +88,7 @@ class AlertService : Service() {
         }
         if (intent?.action == AUTO) controller.stopActive()
         val state = controller.state.value
-        if (!state.needsService && (!state.checkingLogin || state.push == PushState.VERIFIED)) {
+        if (!state.needsService && (intent == null || !state.checkingLogin || state.push == PushState.VERIFIED)) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -111,12 +111,11 @@ class AlertService : Service() {
                 }
             }
             scope.launch {
-                controller.state.map { it.realTime && it.alerts && !it.connected }.distinctUntilChanged().collectLatest { lost ->
+                controller.state.map { it.needsDisconnectWarning }.distinctUntilChanged().collectLatest { lost ->
                     manager.cancel(CONNECTION_ALERT_ID)
                     if (lost) {
                         delay(30_000)
-                        val current = controller.state.value
-                        if (current.realTime && current.alerts && !current.connected) warnDisconnected(this@AlertService)
+                        if (controller.state.value.needsDisconnectWarning) warnDisconnected(this@AlertService)
                     }
                 }
             }
@@ -159,6 +158,11 @@ class AlertService : Service() {
             if (lock.isHeld) lock.release()
             if (observing) connectivity.unregisterNetworkCallback(routes)
         }
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (controller.state.value.keepActive) controller.stopActive()
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
@@ -214,7 +218,7 @@ internal fun Context.refreshAlertLanguage() {
     if (state.needsService && active.any { it.id == SERVICE_ID }) {
         manager.notify(SERVICE_ID, listenerNotification(this, state))
     }
-    if (state.realTime && state.alerts && !state.connected && active.any { it.id == CONNECTION_ALERT_ID }) {
+    if (state.needsDisconnectWarning && active.any { it.id == CONNECTION_ALERT_ID }) {
         warnDisconnected(this)
     }
 }
@@ -257,12 +261,17 @@ internal fun listenerNotification(context: Context, state: Screen = Screen(alert
         .setOnlyAlertOnce(true)
         .setOngoing(true)
         .apply {
-            if (state.keepActive) addAction(
-                Notification.Action.Builder(
-                    Icon.createWithResource(context, android.R.drawable.ic_menu_revert),
-                    strings.getString(R.string.chat_use_auto), PendingIntent.getService(context, 1, auto, FLAGS),
-                ).build()
-            )
+            if (state.keepActive) {
+                val useAuto = PendingIntent.getService(context, 1, auto, FLAGS)
+                // Android 14+ lets users swipe away an individual ongoing notification.
+                setDeleteIntent(useAuto)
+                addAction(
+                    Notification.Action.Builder(
+                        Icon.createWithResource(context, android.R.drawable.ic_menu_revert),
+                        strings.getString(R.string.chat_use_auto), useAuto,
+                    ).build()
+                )
+            }
             if (state.alerts) addAction(
                 Notification.Action.Builder(
                     Icon.createWithResource(context, android.R.drawable.ic_menu_close_clear_cancel),
@@ -337,20 +346,22 @@ internal fun warnDisconnected(context: Context) {
     manager.notify(CONNECTION_ALERT_ID, warning)
 }
 
-/** Re-establish only an explicitly requested live listener after a restart or app upgrade. */
+/** Restore notification delivery after restart or upgrade, never a previous process's Active mode. */
 class RestoreAlerts : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
-        val state = (context.applicationContext as FossSlackApp).controller.state.value
-        if (!state.liveInBackground) return
+        val app = context.applicationContext as FossSlackApp
+        val state = app.controller.state.value
+        if (!state.backgroundPolling) return
         if (!context.canShowListener()) {
-            (context.applicationContext as FossSlackApp).controller.stopListenerModes()
+            app.controller.stopListenerModes()
             return
         }
         try {
             context.startForegroundService(Intent(context, AlertService::class.java))
         } catch (_: IllegalStateException) {
-            // Android may restrict background starts. onStart retries when the user returns.
+            // Keep a scheduled catch-up until the next activity start can resume the listener.
+            runCatching { app.pushJobs.recovery(true) }
         }
     }
 }

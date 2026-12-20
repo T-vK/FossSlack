@@ -1,12 +1,12 @@
 # Can FossSlack use Slack’s Android push notifications?
 
-**Yes, with direct password sign-in on a compatible workspace.** Slack accepted FossSlack’s own Android registration and returned a real test message through Google Play services on Android 14. This is an opt-in feature. It needs no relay server, bundled Firebase SDK or separate Slack app installation. Slack’s mobile interfaces are undocumented and can change.
+**Yes, with direct password sign-in on a compatible workspace.** Slack accepted FossSlack’s own Android registration and returned a real test message through Google Play services on Android 14. This is the default for new accounts when Android allows notifications and a compatible provider is available. It needs no relay server, bundled Firebase SDK or separate Slack app installation. Slack’s mobile interfaces are undocumented and can change.
 
 ## Try it on your phone
 
 1. Enter your workspace, email and password in FossSlack. Tap **Sign in with password**. If Slack asks for a verification code, enter it in FossSlack and tap **Verify**. If you have an older web session, use **Profile → Switch account** to sign in again. Slack rejected the web session with `not_allowed_token_type` during live testing. For passwordless login, SSO or a challenge that requires Slack’s website, use the web flow and the existing alert modes.
 2. Use **Auto** availability for the lowest background activity. If you use microG, enable device registration and cloud messaging.
-3. In **⋮ → Settings**, enable **Message notifications**, grant Android notification permission and switch on **Cloud messaging (FCM)**. Wait for **FCM connected**. Your current checks continue until verification succeeds. Choose Periodic checks or Live connection at any time.
+3. Allow Android notifications when prompted. Open **⋮ → Settings → Message notifications**. New accounts try **Cloud messaging (recommended)** first. Wait for **FCM connected**. Polling remains available if setup fails. You can choose WebSockets or Polling instead.
 4. Tap **Test FCM in 10 seconds** and lock your phone. A short foreground service waits ten seconds and requests a fresh targeted test without replacing the registration. The **FCM test received** notification uses the same Android channel as messages. The progress notification alone does not establish delivery. Check Settings for errors or a timeout. No channel, DM, slash command or reminder is needed.
 5. For a separate check of workspace message delivery, put the phone to sleep and ask a consenting tester to send you a DM. Slack’s mobile notification schedule and activity on other devices can suppress ordinary messages even when the test works.
 
@@ -64,4 +64,4 @@ An Android journey using a simulated provider and Slack API verified the receive
 
 microG [implements FCM](https://github.com/microg/GmsCore/wiki/Implementation-Status). Its [network documentation](https://github.com/microg/GmsCore/wiki/Google-Network-Connections) explains why push requires device registration and communication with Google. Enabling these services can provide the delivery mechanism. Slack still needs a way to address the recipient.
 
-For a Google-free setup, leave cloud messaging off and choose regular background checks or Real-time alerts. The latter trades battery life for a continuously connected Slack socket, a partial wake lock and a warning after a sustained disconnect.
+For a Google-free setup, choose Polling or WebSockets. WebSockets keeps a connection open, uses a partial wake lock and offers an optional warning after 30 seconds offline.

@@ -1,0 +1,18 @@
+<resources>
+    <string name="open_chat">Chat öffnen</string>
+    <string name="chat_options">Chat-Optionen</string>
+    <string name="order_title">Startseite sortieren nach</string>
+    <string name="order_recent">Letzte Aktivität</string>
+    <string name="order_name">Name (A–Z)</string>
+    <string name="order_unread">Ungelesene zuerst</string>
+    <string name="home_group">Chats gruppieren</string>
+    <string name="group_hint">Favoriten, Channels, dann Direktnachrichten. Die Sortierung gilt für jede Gruppe.</string>
+    <string name="archive_hint">Stummgeschaltete Chats im Archiv anzeigen. Deaktivieren, um sie auch stumm auf der Startseite zu sehen.</string>
+    <string name="home_channels">Channels</string>
+    <string name="home_direct">Direktnachrichten</string>
+    <string name="typing_dm">Schreibt…</string>
+    <string name="typing_one">%1$s schreibt…</string>
+    <string name="typing_unknown">Jemand schreibt…</string>
+    <string name="typing_pair">%1$s und %2$s schreiben…</string>
+    <string name="typing_many">Mehrere Personen schreiben…</string>
+</resources>

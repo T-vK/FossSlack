@@ -203,6 +203,59 @@ class ControllerTest {
         runCurrent()
     }
 
+    @Test fun typingPulsesExpirePerUserAndNeverCountAsMessages() = runTest {
+        val f = Fixture(this)
+        val socket = FakePresence()
+        f.slack.connection = socket
+        f.start(alerts = true)
+        runCurrent()
+        socket.connected.value = true
+        fun pulse(user: String, room: String = "C1", thread: String? = null) {
+            socket.events.tryEmit(buildJsonObject {
+                put("type", "user_typing")
+                put("channel", room)
+                put("user", user)
+                thread?.let { put("thread_ts", it) }
+            })
+            runCurrent()
+        }
+        val count = f.slack.checks
+        pulse("U1")
+        pulse("U2", "C9")
+        assertTrue(f.screen.typing.isEmpty())
+        pulse("U2")
+        pulse("U3")
+        pulse("U4", thread = "10.1")
+        assertEquals(3, f.screen.typing.size)
+        assertEquals(count, f.slack.checks)
+        assertTrue(f.notifications.isEmpty())
+        assertTrue(f.slack.requests.isEmpty())
+        tick(4000)
+        pulse("U2")
+        tick(2001)
+        assertEquals(setOf(Typist("C1", "U2")), f.screen.typing)
+        socket.events.emit(buildJsonObject {
+            put("type", "message"); put("user", "U2"); put("channel", "C1"); put("ts", "2.0")
+        })
+        runCurrent()
+        assertTrue(f.screen.typing.isEmpty())
+        pulse("U2")
+        socket.connected.value = false
+        runCurrent()
+        assertTrue(f.screen.typing.isEmpty())
+        socket.connected.value = true
+        pulse("U2", "D1")
+        assertEquals(1, f.screen.typing.size)
+        f.app.foreground(false)
+        assertTrue(f.screen.typing.isEmpty())
+        f.app.foreground(true)
+        runCurrent()
+        pulse("U3")
+        f.app.restore(null)
+        tick(7000)
+        assertTrue(f.screen.typing.isEmpty())
+    }
+
     @Test fun subscribeToRecentDmPartnersOnlyInForegroundAndForgetPresenceOnDisconnect() = runTest {
         val f = Fixture(this)
         val socket = FakePresence()

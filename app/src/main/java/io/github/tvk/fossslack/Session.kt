@@ -55,8 +55,58 @@ internal suspend fun Session.canKeepFor(candidate: Session, account: Account, va
 // The discriminator is encrypted and authenticated, and cannot be a legacy team ID.
 private const val NATIVE_RECORD = "native:1"
 
+internal enum class DeliveryMethod { CLOUD, WEBSOCKETS, POLLING }
+
 internal class SessionStore(context: Context) {
     private val prefs = context.getSharedPreferences("private", Context.MODE_PRIVATE)
+    // Keep choices across sign-ins, never registration data, message cursors or Active.
+    private val choices = context.getSharedPreferences("notification_choices", Context.MODE_PRIVATE)
+    private val deliveryAccount get() = prefs.getString("deliveryAccount", null)
+
+    /** Called once the authenticated member is known and the activity can ask for permission. */
+    fun initialDelivery(account: Account, push: PushState): DeliveryMethod? {
+        if (!prefs.contains("workspace")) return null
+        val key = roomHash(account, "delivery")
+        if (deliveryAccount != key) prefs.edit().putString("deliveryAccount", key).apply()
+        // Existing installations persisted an explicit off, polling or WebSocket choice.
+        // Never start a new registration on every resume after a failed test.
+        if (prefs.contains("alerts")) {
+            if (!choices.contains("$key.method")) {
+                preferredDelivery = when {
+                    push != PushState.OFF -> DeliveryMethod.CLOUD
+                    realTime -> DeliveryMethod.WEBSOCKETS
+                    alerts -> DeliveryMethod.POLLING
+                    else -> DeliveryMethod.CLOUD
+                }
+            }
+            if (!choices.contains("$key.enabled")) choices.edit().putBoolean("$key.enabled", alerts).apply()
+            return null
+        }
+        return preferredDelivery.takeIf { choices.getBoolean("$key.enabled", true) }
+    }
+
+    var preferredDelivery: DeliveryMethod
+        get() {
+            val saved = choices.getString("$deliveryAccount.method", null)
+            return DeliveryMethod.entries.find { it.name == saved } ?: DeliveryMethod.CLOUD
+        }
+        set(value) {
+            val key = deliveryAccount ?: return
+            choices.edit().putString("$key.method", value.name).apply()
+        }
+
+    var warnOnDisconnect: Boolean
+        get() = choices.getBoolean("$deliveryAccount.warn", false)
+        set(value) {
+            val key = deliveryAccount ?: return
+            choices.edit().putBoolean("$key.warn", value).apply()
+        }
+
+    // A cold application process must never silently resume forced availability.
+    fun endPreviousActiveSession() {
+        if (keepActive || activeUntil != null) saveActive(false, null)
+    }
+
     private val alias = "FossSlack.workspace"
     private val store get() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
@@ -74,7 +124,7 @@ internal class SessionStore(context: Context) {
     }
 
     // Hash local settings by workspace and member so another login cannot inherit them.
-    private fun roomHash(account: Account, room: String): String {
+    internal fun roomHash(account: Account, room: String): String {
         val digest = java.security.MessageDigest.getInstance("SHA-256")
         val key = "${account.teamId}/${account.userId}/$room"
         return Base64.encodeToString(digest.digest(key.toByteArray()), Base64.NO_WRAP)
@@ -124,7 +174,8 @@ internal class SessionStore(context: Context) {
     var alerts: Boolean
         get() = prefs.getBoolean("alerts", false)
         set(value) {
-            if (value == alerts) return
+            deliveryAccount?.let { choices.edit().putBoolean("$it.enabled", value).apply() }
+            if (value == alerts && prefs.contains("alerts")) return
             val update = prefs.edit().putBoolean("alerts", value)
             prefs.all.keys.filter { it.startsWith("seen.") }.forEach { update.remove(it) }
             if (value) update.putLong("since", System.currentTimeMillis()) else update.remove("since").remove("realTime")
@@ -164,7 +215,7 @@ internal class SessionStore(context: Context) {
         // Preferences scoped to a workspace and user can stay. Never transfer an
         // old account's scheduled status, background service or alert cursors.
         val replace = prefs.edit().remove("scheduled").remove("push").remove("keepActive").remove("activeUntil")
-            .remove("realTime")
+            .remove("realTime").remove("deliveryAccount")
             .remove("alerts").remove("since").putString("workspace", Base64.encodeToString(data, Base64.NO_WRAP))
         prefs.all.keys.filter { it.startsWith("seen.") }.forEach { replace.remove(it) }
         check(replace.commit())

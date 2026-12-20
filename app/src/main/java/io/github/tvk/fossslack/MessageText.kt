@@ -1,11 +1,25 @@
 package io.github.tvk.fossslack
 
 import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.DisableSelection
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.*
@@ -28,6 +42,36 @@ internal fun MessageText(message: Message) {
         return
     }
 
+    Column {
+        for (part in remember(markup) { markup.parts() }) {
+            if (part.block) CodeBox(part.content.text) else StyledText(part.content)
+        }
+    }
+}
+
+@Composable
+private fun CodeBox(code: String) {
+    val clipboard = LocalClipboardManager.current
+    Surface(
+        Modifier.fillMaxWidth().padding(vertical = 5.dp).testTag("code-block"),
+        color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(10.dp),
+    ) {
+        Row {
+            Text(
+                code, Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(12.dp),
+                fontFamily = FontFamily.Monospace, softWrap = false, style = MaterialTheme.typography.bodyMedium,
+            )
+            DisableSelection {
+                IconButton(onClick = { clipboard.setText(AnnotatedString(code)) }, modifier = Modifier.testTag("code-copy")) {
+                    Icon(Icons.Rounded.ContentCopy, stringResource(R.string.message_copy_code), Modifier.size(18.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StyledText(markup: SlackMarkup) {
     val palette = MaterialTheme.colorScheme
     val opener = LocalUriHandler.current
     val names = LocalCustomEmoji.current

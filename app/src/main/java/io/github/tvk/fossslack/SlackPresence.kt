@@ -357,6 +357,16 @@ internal class SlackPresence(
                     }
                 }
                 "pong" -> (frame["reply_to"] as? JsonPrimitive)?.longOrNull?.let { pongs.trySend(it) }
+                "user_typing" -> {
+                    val room = (frame["channel"] as? JsonPrimitive)?.contentOrNull ?: return
+                    val user = (frame["user"] as? JsonPrimitive)?.contentOrNull ?: return
+                    val parent = (frame["thread_ts"] as? JsonPrimitive)?.contentOrNull
+                    if (hello.isCompleted && user != self && eventRoom.matches(room) && eventUser.matches(user) &&
+                        (parent == null || eventTimestamp.matches(parent))) {
+                        // Never wake the history poll or a notification for a typing event.
+                        events.tryEmit(frame)
+                    }
+                }
                 "message" -> {
                     val room = (frame["channel"] as? JsonPrimitive)?.contentOrNull
                     if (!hello.isCompleted || room == null || !eventRoom.matches(room)) return

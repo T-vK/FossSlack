@@ -1,0 +1,3 @@
+• Sign in directly with your workspace, email and password to use Slack cloud messaging. Existing users can sign in again via Switch account. Email codes and SSO remain available on Slack’s website.
+• In Account and alerts, enable Background alerts and Cloud messaging (FCM). A verified test push stops frequent polling. Requires Play services or microG with cloud messaging enabled.
+• Regular checks and Real-time alerts remain available without Google services.

@@ -12,7 +12,7 @@ internal class SlackPushApi(private val rpc: Rpc) {
     // description and HTTP user agent both identify FossSlack.
     private fun destination(token: String): Map<String, String> {
         if (token.length !in 1..4096 || token.any { it !in '!'..'~' } ||
-            token.startsWith("xoxc-") || token.startsWith("d=")
+            credential.containsMatchIn(token)
         ) {
             throw SlackError("invalid_push_token")
         }
@@ -20,7 +20,7 @@ internal class SlackPushApi(private val rpc: Rpc) {
     }
 
     private fun installation(token: String, deviceId: String): Map<String, String> {
-        if (!installationId.matches(deviceId)) throw SlackError("invalid_device_id")
+        if (!installationId.matches(deviceId) || credential.containsMatchIn(deviceId)) throw SlackError("invalid_device_id")
         return destination(token) + ("device_id" to deviceId)
     }
 
@@ -35,19 +35,19 @@ internal class SlackPushApi(private val rpc: Rpc) {
     }
 
     /** Success accepts the request. Only the incoming test push verifies delivery. */
-    suspend fun test(token: String): String? {
-        val result = rpc.call("push.test", destination(token))
+    suspend fun test(token: String, challenge: java.util.UUID): String? {
+        val result = rpc.call("push.test", destination(token) + ("message" to challenge.toString()))
         val id = result["test_id"]?.takeUnless { it is JsonNull } ?: result["unique_id"]
         if (id == null || id is JsonNull) return null
         if (id !is JsonPrimitive || (!id.isString && !id.content.all { it in '0'..'9' }) ||
-            !testIdentifier.matches(id.content)
+            !testIdentifier.matches(id.content) || credential.containsMatchIn(id.content)
         ) throw SlackError("invalid_response")
         return id.content
     }
 
     /** FCM calls this field test_id. Slack expects the same value as unique_id. */
     suspend fun acknowledge(testId: String) {
-        if (!testIdentifier.matches(testId)) throw SlackError("invalid_test_id")
+        if (!testIdentifier.matches(testId) || credential.containsMatchIn(testId)) throw SlackError("invalid_test_id")
         rpc.call("push.ack", mapOf("unique_id" to testId))
     }
 
@@ -56,6 +56,7 @@ internal class SlackPushApi(private val rpc: Rpc) {
     }
 
     private companion object {
+        val credential = Regex("^(?:xox[a-z]*[-.]|d=)", RegexOption.IGNORE_CASE)
         val installationId = Regex("[A-Za-z0-9._:-]{1,128}")
         val testIdentifier = Regex("[A-Za-z0-9._:/+=-]{1,256}")
     }

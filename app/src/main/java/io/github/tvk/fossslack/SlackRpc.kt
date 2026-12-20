@@ -10,12 +10,16 @@ import okhttp3.*
 
 internal const val SLACK_USER_AGENT = "FossSlack/Android"
 
+internal fun Request.Builder.workspaceCookie(session: Session) = apply {
+    if (!session.isNative) header("Cookie", session.workspaceCookie)
+}
+
 /** Only Slack's API can receive the session, even on a redirect. No automatic re-post on I/O failure. */
 internal class SlackRpc(
     private val session: Session,
     client: OkHttpClient = OkHttpClient(),
 ) : Rpc {
-    private val client = client.newBuilder().callTimeout(25, TimeUnit.SECONDS)
+    private val client = client.newBuilder().cookieJar(CookieJar.NO_COOKIES).callTimeout(25, TimeUnit.SECONDS)
         .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
     private val methods = setOf(
         "auth.test", "team.prefs.get", "client.userBoot", "users.list", "users.profile.get", "users.profile.set",
@@ -26,11 +30,14 @@ internal class SlackRpc(
     override suspend fun call(method: String, args: Map<String, String>): JsonObject = withContext(Dispatchers.IO) {
         require(method in methods && "token" !in args)
         // Never allow an unscoped diagnostic, removal, or a push address in another API call.
+        if (method.startsWith("push.")) require(args.values.none { it == session.token || it == session.workspaceCookie })
         when (method) {
             "push.add", "push.test", "push.remove" -> {
                 require(!args["push_token"].isNullOrBlank() && "unique_id" !in args)
-                if (method == "push.test") require(args.keys == setOf("app_id", "push_token"))
-                else require(!args["device_id"].isNullOrBlank())
+                if (method == "push.test") {
+                    require(args.keys == setOf("app_id", "push_token", "message"))
+                    require(java.util.UUID.fromString(args.getValue("message")).toString() == args["message"])
+                } else require(!args["device_id"].isNullOrBlank())
             }
             "push.ack" -> require(args.size == 1 && !args["unique_id"].isNullOrBlank())
             else -> require("push_token" !in args && "unique_id" !in args)
@@ -40,7 +47,7 @@ internal class SlackRpc(
         }.build()
         val request = Request.Builder()
             .url("https://slack.com/api/$method")
-            .header("Cookie", session.workspaceCookie)
+            .workspaceCookie(session)
             .header("Authorization", "Bearer ${session.token}")
             .header("User-Agent", SLACK_USER_AGENT)
             .post(form).build()

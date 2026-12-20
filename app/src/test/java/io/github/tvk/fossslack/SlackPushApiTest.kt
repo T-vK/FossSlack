@@ -7,14 +7,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SlackPushApiTest {
+    private val challenge = java.util.UUID.randomUUID()
     private val address = "fixture:token+for/testing="
 
     private fun testResponse(json: String): String? = runBlocking {
         SlackPushApi(Rpc { method, args ->
             assertEquals("push.test", method)
-            assertEquals(mapOf("app_id" to "slackandroid", "push_token" to address), args)
+            assertEquals(mapOf("app_id" to "slackandroid", "push_token" to address, "message" to challenge.toString()), args)
             Json.parseToJsonElement(json).jsonObject
-        }).test(address)
+        }).test(address, challenge)
     }
 
     @Test fun testResponseMayOmitTheCorrelationId() {
@@ -51,7 +52,7 @@ class SlackPushApiTest {
         }
         for (invalid in listOf("", "secret\naddress", "xoxc-localfixture", "d=fixture", "x".repeat(4097))) {
             fails("invalid_push_token") { api.add(invalid, "device", false) }
-            fails("invalid_push_token") { api.test(invalid) }
+            fails("invalid_push_token") { api.test(invalid, challenge) }
             fails("invalid_push_token") { api.remove(invalid, "device") }
         }
         for (invalid in listOf("", "bad id", "x".repeat(257))) {

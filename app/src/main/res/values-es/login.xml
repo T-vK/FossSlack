@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="login_intro">Indica qué datos quieres que FossSlack complete en Slack. Deja los campos vacíos para iniciar sesión en el sitio web de Slack.</string>
+    <string name="login_intro">Introduce tu espacio de trabajo, correo y contraseña para iniciar sesión directamente. Para usar un código por correo o el inicio de sesión único, usa el sitio web de Slack.</string>
     <string name="login_email">Correo electrónico (opcional)</string>
     <string name="login_email_invalid">Escribe una dirección de correo válida.</string>
     <string name="login_password">Contraseña (opcional)</string>
@@ -20,5 +20,13 @@
     <string name="login_confirm_forget_all">¿Quieres eliminar todos los datos de acceso guardados en este teléfono? Conservarás tus cuentas de Slack.</string>
     <string name="login_save_failed">Has iniciado sesión, pero FossSlack no ha podido guardar los datos de acceso.</string>
     <string name="login_accounts_unavailable">FossSlack no ha podido leer tus datos de acceso guardados. Puedes volver a escribirlos.</string>
-    <string name="login_fill_help">Si Slack te pide un código o una verificación, completa ese paso en la página de Slack.</string>
+    <string name="login_fill_help">En el sitio web de Slack, introduce la contraseña o el código de verificación que se te solicite.</string>
+    <string name="login_direct">Iniciar sesión con contraseña</string>
+    <string name="login_signing_in">Iniciando sesión…</string>
+    <string name="login_direct_failed">No se pudo iniciar sesión directamente</string>
+    <string name="login_wrong_workspace">Comprueba el nombre o la URL de Slack de tu espacio de trabajo.</string>
+    <string name="login_invalid_auth">Slack ha rechazado los datos de acceso. Comprueba el correo y la contraseña.</string>
+    <string name="login_web_required">Este espacio requiere que inicies sesión en el sitio web de Slack.</string>
+    <string name="login_rate_limited">Slack ha limitado temporalmente los intentos de inicio de sesión. Espera antes de volver a intentarlo.</string>
+    <string name="login_no_resend">Si continúas en el sitio web de Slack, FossSlack no volverá a enviar tu contraseña.</string>
 </resources>

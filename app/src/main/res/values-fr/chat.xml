@@ -7,14 +7,14 @@
 
     <string name="chat_welcome">Vos canaux, messages directs et mentions dans une application Slack légère.</string>
     <string name="chat_sign_in_with_slack">Se connecter avec Slack</string>
-    <string name="chat_sign_in_notice">Vous vous connectez sur le site de Slack. FossSlack est une application indépendante et open source.</string>
+    <string name="chat_sign_in_notice">Connectez-vous directement ou sur le site de Slack. FossSlack est une application indépendante et open source.</string>
     <string name="chat_sign_in_to_slack">Connexion à Slack</string>
     <string name="chat_reload">Recharger</string>
     <string name="chat_open_workspace">Ouvrir votre espace de travail</string>
     <string name="chat_workspace_url">URL de l’espace de travail (facultatif)</string>
     <string name="chat_workspace_example">exemple.slack.com</string>
     <string name="chat_workspace_invalid">Saisissez le nom de votre espace de travail ou une URL Slack.</string>
-    <string name="chat_continue_to_slack">Continuer vers Slack</string>
+    <string name="chat_continue_to_slack">Utiliser le site de Slack</string>
     <string name="chat_opening_workspace">Ouverture de votre espace de travail…</string>
 
     <string name="chat_thread">Fil de discussion</string>

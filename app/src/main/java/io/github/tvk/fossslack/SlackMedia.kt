@@ -76,7 +76,7 @@ internal class SlackMedia(
     private val session: Session,
     client: OkHttpClient = OkHttpClient(),
 ) {
-    private val http = client.newBuilder().callTimeout(15, TimeUnit.SECONDS)
+    private val http = client.newBuilder().cookieJar(CookieJar.NO_COOKIES).callTimeout(15, TimeUnit.SECONDS)
         .followRedirects(false).followSslRedirects(false).build()
 
     suspend fun download(address: String, limit: Long): ByteArray? = withContext(Dispatchers.IO) {
@@ -86,7 +86,7 @@ internal class SlackMedia(
                 if (!url.trustedMedia()) return@withContext null
                 val request = Request.Builder().url(url).header("Accept", "image/*")
                 if (url.host in fileHosts) {
-                    request.header("Cookie", session.workspaceCookie)
+                    request.workspaceCookie(session)
                         .header("Authorization", "Bearer ${session.token}")
                 }
                 http.newCall(request.build()).execute().use { response ->

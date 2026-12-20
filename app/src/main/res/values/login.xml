@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="login_intro">Enter the details you want FossSlack to fill in on Slack. Leave all fields blank to sign in on Slack’s website.</string>
+    <string name="login_intro">Enter your workspace, email and password to sign in directly. For an email code or single sign-on, use Slack’s website.</string>
     <string name="login_email">Email (optional)</string>
     <string name="login_email_invalid">Enter a valid email address.</string>
     <string name="login_password">Password (optional)</string>
@@ -20,5 +20,13 @@
     <string name="login_confirm_forget_all">Remove all saved sign-in details from this phone? Your Slack accounts will stay intact.</string>
     <string name="login_save_failed">You’re signed in, but FossSlack couldn’t save your sign-in details.</string>
     <string name="login_accounts_unavailable">FossSlack couldn’t read your saved sign-in details. You can enter them again.</string>
-    <string name="login_fill_help">If Slack asks for a code or verification, complete that step on Slack’s page.</string>
+    <string name="login_fill_help">On the website, enter any password or verification code directly on Slack’s page.</string>
+    <string name="login_direct">Sign in with password</string>
+    <string name="login_signing_in">Signing in…</string>
+    <string name="login_direct_failed">Couldn’t sign in directly</string>
+    <string name="login_wrong_workspace">Check your workspace name or Slack URL.</string>
+    <string name="login_invalid_auth">Slack didn’t accept these sign-in details. Check your email and password.</string>
+    <string name="login_web_required">This workspace requires sign-in on Slack’s website.</string>
+    <string name="login_rate_limited">Slack has temporarily limited sign-in attempts. Please wait before trying again.</string>
+    <string name="login_no_resend">If you continue on Slack’s website, FossSlack won’t send your password again.</string>
 </resources>

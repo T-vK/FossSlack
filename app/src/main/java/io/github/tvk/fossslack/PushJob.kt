@@ -57,6 +57,55 @@ internal class PushJobs(private val context: Context) {
     }
 }
 
+/**
+ * A high-priority FCM delivery briefly grants network access even during Doze.
+ * A network-constrained job can stay queued through that entire window. Start
+ * the authenticated read now, and hand slow or failed attempts to JobScheduler.
+ * Confined to Main and to one login. A burst needs at most one read in flight.
+ */
+internal class PushWindow(
+    private val scope: CoroutineScope,
+    private val fetch: suspend (List<PushHint>) -> Boolean,
+    private val retry: (PushHint?) -> Unit,
+) {
+    private val pending = linkedSetOf<PushHint>()
+    private var revision = 0L
+    private var running: Deferred<Boolean>? = null
+
+    fun deliver(hint: PushHint?, finish: () -> Unit) {
+        if (hint != null) {
+            if (pending.size >= 8) pending.remove(pending.first())
+            pending.add(hint)
+        }
+        revision++
+        val read = running?.takeIf { it.isActive } ?: scope.async {
+            do {
+                val before = revision
+                val hints = pending.toList()
+                pending.clear()
+                if (!fetch(hints)) return@async false
+            } while (before != revision)
+            true
+        }.also { running = it }
+
+        scope.launch {
+            try {
+                // Wait independently. A blocking HTTPS call may take longer to
+                // cancel than Android allows the pending broadcast to live.
+                val success = try {
+                    withTimeoutOrNull(6_000) { read.await() } == true
+                } catch (_: Exception) { false }
+                if (!success) {
+                    read.cancel()
+                    runCatching { retry(hint) }
+                }
+            } finally {
+                finish()
+            }
+        }
+    }
+}
+
 /** Android enforces the GMS SEND permission declared on this receiver. */
 class PushReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -66,14 +115,21 @@ class PushReceiver : BroadcastReceiver() {
         val wake = runCatching {
             @Suppress("DEPRECATION")
             val time = intent.extras?.get("google.sent_time")?.toString()?.toLongOrNull()
-            push.receive(intent.getStringExtra("from"), intent.getStringExtra("team"),
-                intent.getStringExtra("test_id"), time)
+            val test = intent.getStringExtra("type") == "test"
+            push.receive(
+                intent.getStringExtra("from"), intent.getStringExtra("team"),
+                intent.getStringExtra("test_id"), time, test,
+                if (test) intent.getStringExtra("message") else null,
+            )
         }.getOrDefault(false)
-        if (wake) runCatching {
-            val hint = PushHint.parse(intent.getStringExtra("channel_id"), intent.getStringExtra("thread_ts"))
-            app.pushJobs.wake(hint)
-        }
         if (isOrderedBroadcast) resultCode = Activity.RESULT_OK
+        if (!wake) return
+        val window = app.pushWindow ?: return
+        val hint = runCatching {
+            PushHint.parse(intent.getStringExtra("channel_id"), intent.getStringExtra("thread_ts"))
+        }.getOrNull()
+        val pending = goAsync()
+        window.deliver(hint) { pending?.finish() }
     }
 }
 

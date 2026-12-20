@@ -10,6 +10,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
 private val conversationId = Regex("[CGD][A-Z0-9]+")
+private val conversationSections = listOf("channels", "groups", "ims", "mpims")
 private val userIdPattern = Regex("[UW][A-Z0-9]+")
 private val unavailableContactFlags = listOf(
     "deleted", "is_bot", "is_app_user", "is_restricted", "is_ultra_restricted", "is_invited_user",
@@ -62,6 +63,7 @@ internal class SlackClient(
     private val rpc: Rpc,
     override val connection: PresenceConnection? = null,
     private val notificationPrefs: SlackNotificationPrefs? = null,
+    private val nativeDirectory: Boolean = false,
     private val epochSeconds: () -> Long = { System.currentTimeMillis() / 1000 },
     private val now: () -> Long = { System.nanoTime() / 1_000_000L },
 ) : Slack {
@@ -138,15 +140,18 @@ internal class SlackClient(
         val refreshProfiles = manual && now() >= manualNamesAfter && directory.values.any { it.memberId != null }
         if (refreshProfiles || now() >= namesUntil) refreshNames(me)
         val refresh = now() >= roomsUntil
-        if (refresh) refreshRooms(me)
+        // Native boot entries can omit is_mpim. Use the same poll's counts
+        // sections to distinguish group DMs from private channels.
+        if (refresh && !nativeDirectory) refreshRooms(me)
         val counts = counts()
+        if (refresh && nativeDirectory) refreshRooms(me, counts)
         return if (counts == null) {
             scanRooms(me.userId)
         } else {
             // Pick up new DMs promptly. A stale unread for an archived channel
             // must not force a full membership refresh on every subsequent tick.
             val newRooms = counts.filter { (id, row) -> id !in directory && row.isUnread() }.keys
-            if (!refresh && newRooms.any { it !in missingRooms }) refreshRooms(me)
+            if (!refresh && newRooms.any { it !in missingRooms }) refreshRooms(me, counts)
             missingRooms = newRooms - directory.keys
             directory.values.map { room ->
                 val info = counts[room.id]
@@ -228,23 +233,29 @@ internal class SlackClient(
         } catch (_: SlackError) { null }
     }
 
-    private suspend fun refreshRooms(me: Account) {
+    private suspend fun refreshRooms(me: Account, counts: Map<String, JsonObject>? = null) {
         val rooms = linkedMapOf<String, Room>()
-        val entries = mutableMapOf<String, JsonObject>()
+        val entries = if (nativeDirectory) nativeRows("client.userBoot") else {
+            val rows = linkedMapOf<String, JsonObject>()
+            val args = mapOf("types" to "public_channel,private_channel,im,mpim", "exclude_archived" to "true")
+            forEachPage("users.conversations", "channels", args) { entry ->
+                val id = entry.str("id")
+                if (conversationId.matches(id) && entry.flag("is_archived") != true) rows[id] = entry
+            }
+            rows
+        }
         var notes: String? = null
-        val args = mapOf("types" to "public_channel,private_channel,im,mpim", "exclude_archived" to "true")
-        forEachPage("users.conversations", "channels", args) { entry ->
-            val id = entry.str("id")
-            if (!conversationId.matches(id) || entry.flag("is_archived") == true) return@forEachPage
+        for ((id, entry) in entries) {
             val im = entry.flag("is_im") == true || id.startsWith('D')
-            val groupDm = entry.flag("is_mpim") == true
+            val groupDm = entry.flag("is_mpim") == true || (nativeDirectory && counts?.get(id)?.flag("is_mpim") == true)
+            if (nativeDirectory && im && !userIdPattern.matches(entry.str("user"))) continue
             if (im && entry.str("user") == me.userId) notes = id
             val title = when {
                 im -> entry.str("user").let { names[it] ?: it }
                 groupDm -> {
                     val members = (entry["members"] as? JsonArray).orEmpty().mapNotNull {
                         (it as? JsonPrimitive)?.contentOrNull
-                    }.filterNot { it == me.userId }
+                    }.filter { it != me.userId && userIdPattern.matches(it) }.distinct()
                     members.joinToString { names[it] ?: it }.ifBlank {
                         entry.str("name").removePrefix("mpdm-").replace(Regex("-[0-9]+$"), "").replace("--", ", ")
                     }
@@ -254,7 +265,6 @@ internal class SlackClient(
             val memberId = entry.str("user").takeIf { im && !groupDm && userIdPattern.matches(it) }
             rooms[id] = Room(id, title.ifBlank { id }, im || groupDm,
                 avatarUrl = memberId?.let(avatars::get), memberId = memberId)
-            entries[id] = entry
         }
         // Resolve channel references only once the entire paged directory is known.
         directory = rooms.mapValues { (id, room) -> room.withActivity(entries.getValue(id), me.userId, rooms) }
@@ -292,16 +302,52 @@ internal class SlackClient(
         args: Map<String, String>,
         consume: (JsonObject) -> Unit,
     ) {
-        val params = args + ("limit" to "200")
+        forEachResponse(method, args + ("limit" to "200")) { page ->
+            (page.objects(field) ?: invalid()).forEach(consume)
+        }
+    }
+
+    private suspend fun forEachResponse(
+        method: String,
+        params: Map<String, String>,
+        consume: (JsonObject) -> Unit,
+    ) {
         var cursor = ""
         val visited = mutableSetOf<String>()
         do {
             val page = rpc.call(method, if (cursor.isEmpty()) params else params + ("cursor" to cursor))
-            (page.objects(field) ?: invalid()).forEach(consume)
+            consume(page)
             // Filtering may yield an empty page with a perfectly valid next cursor.
             cursor = page.cursor()
             if (!visited.add(cursor)) invalid()
         } while (cursor.isNotEmpty())
+    }
+
+    // Both native endpoints group conversations by kind. Only the boot response
+    // grants membership. Counts may be sparse or refer to rooms that were left.
+    private suspend fun nativeRows(method: String): Map<String, JsonObject> {
+        val rows = linkedMapOf<String, JsonObject>()
+        val excluded = mutableSetOf<String>()
+        forEachResponse(method, emptyMap()) { page ->
+            if (conversationSections.none { page[it] is JsonArray }) invalid()
+            for (section in conversationSections) {
+                for (entry in page.objects(section) ?: continue) {
+                    val id = entry.str("id")
+                    if (!conversationId.matches(id) || id in excluded) continue
+                    if (entry.flag("is_archived") == true || entry.flag("is_member") == false) {
+                        excluded += id
+                        rows.remove(id)
+                        continue
+                    }
+                    val im = id.startsWith('D')
+                    if (!im && (section == "ims" || entry.flag("is_im") == true)) continue
+                    if (im && (section == "mpims" || entry.flag("is_mpim") == true)) continue
+                    val merged = rows[id]?.let { JsonObject(it + entry) } ?: entry
+                    rows[id] = if (section == "mpims") JsonObject(merged + ("is_mpim" to JsonPrimitive(true))) else merged
+                }
+            }
+        }
+        return rows
     }
 
     /**
@@ -312,13 +358,15 @@ internal class SlackClient(
     private suspend fun counts(): Map<String, JsonObject>? {
         if (!countsAvailable) return null
         val data = try {
+            if (nativeDirectory) return nativeRows("client.counts")
             rpc.call("client.counts", emptyMap())
         } catch (e: SlackError) {
+            if (nativeDirectory && e.code == "invalid_response") throw e
             if (e.code !in unsupportedCounts) throw e
             countsAvailable = false
             return null
         }
-        val sections = listOf("channels", "groups", "ims", "mpims").mapNotNull { data.objects(it) }
+        val sections = conversationSections.mapNotNull { data.objects(it) }
         if (sections.isEmpty()) {
             countsAvailable = false
             return null
@@ -358,23 +406,36 @@ internal class SlackClient(
 
     private fun JsonObject.unreadCount() = count("unread_count_display") ?: count("unread_count")
     private fun JsonObject.mentionCount() = count("mention_count_display") ?: count("mention_count")
-    private fun JsonObject.isUnread() = flag("has_unreads") == true ||
-        (mentionCount() ?: 0) > 0 || (unreadCount() ?: 0) > 0
+    private fun JsonObject.latestTimestamp() = (obj("latest") ?: obj("latest_message"))?.str("ts")
+        ?.takeIf(slackTimestamp::matches) ?: str("latest").takeIf(slackTimestamp::matches)
+        ?: str("latest_ts").takeIf(slackTimestamp::matches)
+
+    private fun JsonObject.isUnread(): Boolean {
+        if (flag("has_unreads") == true || (mentionCount() ?: 0) > 0 || (unreadCount() ?: 0) > 0) return true
+        if (!nativeDirectory || flag("has_unreads") == false || unreadCount() == 0) return false
+        val read = str("last_read").takeIf(slackTimestamp::matches) ?: return false
+        val end = latestTimestamp() ?: return false
+        return end.toBigDecimal() > read.toBigDecimal()
+    }
 
     private fun Room.withActivity(
         info: JsonObject, me: String, rooms: Map<String, Room> = directory,
     ): Room {
-        val read = info.str("last_read").takeIf(slackTimestamp::matches) ?: lastRead
+        val marker = info.str("last_read").takeIf(slackTimestamp::matches)
+        val read = marker ?: lastRead
         val row = info.obj("latest") ?: info.obj("latest_message")
-        val end = row?.str("ts")?.takeIf(slackTimestamp::matches) ?: info.str("latest").takeIf(slackTimestamp::matches)
-            ?: info.str("latest_ts").takeIf(slackTimestamp::matches) ?: latest
+        val end = info.latestTimestamp() ?: latest
         val same = end != "0" && end == latest && lastRead == read
         val mentions = info.mentionCount()
         val n = info.unreadCount()
         val flag = info.flag("has_unreads")
         val total = n ?: unread.takeIf { same && unreadExact && unread > 0 && flag != false }
-        val hasUnread = flag ?: total?.let { it > 0 }
-            ?: (read.toBigDecimal().signum() > 0 && end.toBigDecimal() > read.toBigDecimal())
+        // A first DM may have an explicit zero read marker and only a latest
+        // timestamp. An absent marker is still insufficient to infer unread.
+        val hasUnread = flag ?: total?.let { it > 0 } ?: (
+            (read.toBigDecimal().signum() > 0 || nativeDirectory && direct && marker != null) &&
+                end.toBigDecimal() > read.toBigDecimal()
+            )
         val lowerBound = maxOf(mentions ?: 0, if (hasUnread) 1 else 0)
         val message = row?.takeIf { it.visibleMessage() }?.let { message(it, end, me, rooms) }
         val retain = end == latest && row?.flag("hidden") != true && row?.str("subtype") != "message_deleted"

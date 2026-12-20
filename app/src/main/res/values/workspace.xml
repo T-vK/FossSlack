@@ -82,12 +82,12 @@
     <string name="ws_sign_out_effect">FossSlack will stop checking for messages on this device.</string>
     <string name="ws_cancel">Cancel</string>
     <string name="ws_push_title">Cloud messaging (FCM)</string>
-    <string name="ws_push_hint">Slack rejected push registration in our web sign-in test. If you try it, FossSlack requests a push token from Google and sends it to Slack, even with microG.</string>
+    <string name="ws_push_hint">Sign in directly with your password to try cloud messaging. FossSlack shares a Google push token with Slack, even with microG. It tests delivery before switching.</string>
     <string name="ws_push_testing">Waiting for a test notification. Background checks are on.</string>
     <string name="ws_push_verified">Test notification received. Occasional checks catch up on missed messages.</string>
     <string name="ws_push_unavailable">FCM is unavailable. Check Google Play services or cloud messaging in microG.</string>
     <string name="ws_push_registration_failed">Couldn’t register this phone with FCM.</string>
-    <string name="ws_push_session">Slack does not allow push for this type of sign-in. Use Real-time alerts below for immediate delivery.</string>
+    <string name="ws_push_session">Slack declined push for this session. Try direct password sign-in or use Real-time alerts.</string>
     <string name="ws_push_slack_rejected">Slack declined push registration. You can use Real-time alerts without FCM.</string>
     <string name="ws_push_timeout">The test notification didn’t arrive in time.</string>
     <string name="ws_push_failed">Couldn’t verify push delivery.</string>

@@ -34,10 +34,10 @@ FossSlack requires Android 8 or later and a current Android System WebView. Slac
 
 ## Sign in
 
-1. Tap **Sign in with Slack**. Enter your workspace, email and optional password together, or leave all three fields blank to use Slack’s own form. A password requires a workspace and email.
-2. To remember this account, select the save checkbox before continuing. Saving starts off. You can save the workspace and email without supplying a password.
-3. Tap **Continue to Slack**. FossSlack fills recognized Slack forms and chooses the password option when you supplied a password and Slack offers it. Complete any CAPTCHA, email code or other verification on Slack’s page. If the page changes or an option is unavailable, you can continue manually. FossSlack automatically declines optional cookies on recognized banners and follows Slack’s browser handoff.
-4. After Slack confirms the session, the native inbox opens. No bot, manually copied token, developer console or separate server is needed.
+1. Tap **Sign in with Slack**. For cloud messaging, enter your workspace, email and password on the same screen and use **Sign in with password**. Existing web sessions stay signed in after an upgrade. To change one to a password session, use **⋮ → Switch account** and sign in again.
+2. To remember an account, select the save checkbox before continuing. Saving starts off. You can save the workspace and email without supplying a password.
+3. For email codes, single sign-on or additional verification, choose **Use Slack’s website**. FossSlack can fill the workspace and email. Complete any password, CAPTCHA or verification prompt on Slack’s page. FossSlack declines optional cookies on recognized banners and handles Slack’s browser handoff.
+4. FossSlack checks the session with Slack before opening the inbox. No bot, manually copied token, developer console or separate server is needed.
 
 ### Switch accounts
 
@@ -45,7 +45,7 @@ Open **⋮ → Switch account**. Pick a saved account or enter another one, then
 
 Canceling the form leaves your current account signed in. A successful switch replaces the active session, clears its drafts and pending status, and stops its background alerts and Active mode. Enable alerts for the new account if you want them. Only one account receives messages at a time.
 
-FossSlack uses Slack’s **web sign-in** inside the app. It has no privileged access to the official Android app. Workspaces that require an external identity provider, an approved mobile client or device management may block this flow. Only use FossSlack with workspaces where you have permission. Slack’s [API terms](https://slack.com/terms/api) apply to API use. Slack can change its web session format, live connection and unread summary endpoint at any time.
+FossSlack connects directly to Slack. Workspaces that require an external identity provider, an approved mobile client or device management may restrict sign-in. Only use FossSlack with workspaces where you have permission. Slack’s [API terms](https://slack.com/terms/api) apply to API use. Slack can change its web session format, live connection and unread summary endpoint at any time.
 
 ## Messages and alerts
 
@@ -88,16 +88,16 @@ Active mode requires notifications and can significantly increase battery use. I
 Open **⋮ → Account and alerts** and turn on **Background alerts**. Allow notifications when Android asks. Tap an alert to open its conversation. To turn off alerts, use the same setting or the ongoing notification’s **Stop** action.
 
 - **Background alerts** checks for unread DMs and mentions roughly every 15 seconds. The open app also uses live events and refreshes the current conversation about every 5 seconds.
-- **Cloud messaging (FCM)** is experimental and off by default. **Slack rejected FossSlack’s web sign-in in live testing.** Use Real-time alerts for immediate notifications. The optional test requires Google Play services or microG with cloud messaging enabled. Choose **Auto** availability for the lowest background activity. Keep the screen open for the test result. Only a received and acknowledged Slack test push stops frequent polling. **Test again** is available for temporary failures. Turn cloud messaging off to return to regular checks.
+- **Cloud messaging (FCM)** is optional. Sign in directly with your Slack password, then enable **Background alerts → Cloud messaging (FCM)** on a phone with Google Play services or microG with device registration and cloud messaging enabled. Choose **Auto** availability for the lowest background activity. Wait for **Test notification received**. Frequent checks stop only after a real Slack push passes verification. A web session returned `not_allowed_token_type` in testing. **Real-time alerts** and regular checks work with either sign-in route.
 - With verified push, Android wakes FossSlack to fetch messages from Slack. A periodic job checks for missed messages about every 15 minutes when Android permits. Slack’s mobile notification preferences, quiet hours and desktop activity can affect which events wake the phone. Thread-only replies can be missed. [Setup, privacy and limitations](docs/ANDROID_PUSH.md).
 - **Real-time alerts** includes background checks and keeps the Slack connection open with the screen off. Incoming messages can trigger alerts immediately. The app attempts to reconnect after network changes and warns once after detecting a continuous 30-second disconnect. The warning clears on recovery. Checks catch up on top-level messages and may miss thread-only replies while offline.
 - **Allow unrestricted battery use** opens an Android prompt. Only you can approve the exemption. Real-time mode keeps the CPU awake for socket heartbeats, which can substantially increase battery use. A live connection may affect Slack’s automatic presence even without activity signals.
 
-Active mode and real-time alerts attempt to restart after reboot or an app update. After force-stopping FossSlack, reopen it to restart alerts. Android restrictions, a stopped service, Slack rate limits and connection loss can delay or prevent delivery, including the disconnect warning. The warning checks the Slack connection, not end-to-end notification delivery.
+After a reboot, unlock the phone once so FossSlack can access its encrypted session. Cloud messaging can wake a closed app. Active mode and real-time alerts attempt to restart after reboot or an app update. After force-stopping FossSlack, reopen it to restart alerts. Android restrictions, a stopped service, Slack rate limits and connection loss can delay or prevent delivery, including the disconnect warning. The warning checks the Slack connection, not end-to-end notification delivery.
 
 ## Privacy
 
-FossSlack sends sign-in details to Slack’s own web form. When you opt in to saving, it stores the details you entered in the native form after a successful login. Saved entries and the active workspace session are encrypted separately using Android Keystore keys. The app clears WebView cookies and web storage when sign-in ends. API requests go directly to Slack.
+Direct sign-in sends the password over HTTPS to Slack after confirming the workspace. Choosing the website skips the password from the app form. When you opt in to saving, it stores the details you entered in the native form after a successful login. Saved entries and the active workspace session are encrypted separately using Android Keystore keys. The app clears WebView cookies and web storage when sign-in ends. API requests go directly to Slack.
 
 **Anyone who can open FossSlack on your unlocked phone can use a saved sign-in.** Saved accounts survive sign-out. Use **Saved accounts → Forget** to remove an entry, or leave saving off on a shared device. FossSlack does not collect credentials typed directly into the web page.
 

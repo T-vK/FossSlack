@@ -36,7 +36,20 @@ class FossSlackApp : Application() {
     private val schedule by lazy { AndroidStatusSchedule(this, store) }
     internal val pushJobs by lazy { PushJobs(this) }
     private val pushOperations = kotlinx.coroutines.sync.Mutex()
+    internal var pushWindow: PushWindow? = null
+        private set
     internal var cloud: CloudPush? = null
+        set(value) {
+            field = value
+            pushWindow = value?.let { owner ->
+                PushWindow(job,
+                    fetch = { hints -> cloud !== owner || controller.pushWake(hints = hints) },
+                    retry = { hint ->
+                        if (cloud === owner && owner.state == PushState.VERIFIED) pushJobs.wake(hint)
+                    },
+                )
+            }
+        }
 
     private fun pushClient(session: Session): CloudPush {
         val provider = GmsRegistration(this, SLACK_SENDER)
@@ -120,7 +133,10 @@ class FossSlackApp : Application() {
 
     private fun prepareClient(session: Session): Pair<SlackClient, WorkspaceMedia> {
         val rpc = SlackRpc(session)
-        val client = SlackClient(rpc, connection = SlackPresence(session), notificationPrefs = SlackNotificationPrefs(rpc))
+        val client = SlackClient(
+            rpc, connection = SlackPresence(session), notificationPrefs = SlackNotificationPrefs(rpc),
+            nativeDirectory = session.isNative,
+        )
         return client to WorkspaceMedia(SlackMedia(session), rpc)
     }
 

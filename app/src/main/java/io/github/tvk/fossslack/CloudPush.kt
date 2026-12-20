@@ -39,7 +39,9 @@ internal class CloudPush(
         private set
     private var current: PushRegistration? = null
     private var attempt: Job? = null
-    private var tests: Channel<String>? = null
+    private class Receipt(val id: String?)
+    private var tests: Channel<Receipt>? = null
+    private var challenge: UUID? = null
     private var requestedAt = 0L
 
     private fun publish(next: PushState) {
@@ -99,19 +101,22 @@ internal class CloudPush(
                 failure = PushState.SLACK_REJECTED
                 api.add(token, pending.deviceId, workProfile())
                 currentCoroutineContext().ensureActive()
-                val inbox = Channel<String>(capacity = 8)
+                val nonce = UUID.randomUUID()
+                challenge = nonce
+                val inbox = Channel<Receipt>(capacity = 8)
                 tests = inbox
                 requestedAt = clock()
-                val expected = api.test(token)
+                val expected = api.test(token, nonce)
                 failure = PushState.TIMEOUT
                 val id = withTimeout(20_000) {
                     var value = inbox.receive()
-                    while (expected != null && value != expected) value = inbox.receive()
-                    value
+                    while (expected != null && value.id != expected) value = inbox.receive()
+                    value.id
                 }
                 tests = null
+                challenge = null
                 failure = PushState.SLACK_REJECTED
-                api.acknowledge(id)
+                if (id != null) api.acknowledge(id)
                 currentCoroutineContext().ensureActive()
                 failure = PushState.FAILED
                 val verified = PushRegistration(token, pending.deviceId, clock())
@@ -145,13 +150,21 @@ internal class CloudPush(
     }
 
     /** Return true only for a normal wake. Ignore everything in the payload except routing. */
-    fun receive(sender: String?, workspace: String?, testId: String?, sentAt: Long?): Boolean {
+    fun receive(
+        sender: String?, workspace: String?, testId: String?, sentAt: Long?,
+        isTest: Boolean = false, message: String? = null,
+    ): Boolean {
         if (sender != SLACK_SENDER || workspace != team) return false
-        if (testId == null) return state == PushState.VERIFIED
-        if (state == PushState.TESTING && testId.matches(Regex("[A-Za-z0-9._:/+=-]{1,256}")) &&
-            (sentAt == null || sentAt in (requestedAt - 5_000)..(clock() + 60_000))) {
-            tests?.trySend(testId)
-        }
+        if (testId == null && !isTest) return state == PushState.VERIFIED
+        if (state != PushState.TESTING || tests == null ||
+            (sentAt != null && sentAt !in (requestedAt - 5_000)..(clock() + 60_000))
+        ) return false
+        // Slack can echo the requested message in a type=test delivery without
+        // issuing a test_id. Only the exact random challenge proves this attempt.
+        if (testId != null) {
+            if (!testId.matches(Regex("[A-Za-z0-9._:/+=-]{1,256}"))) return false
+        } else if (message == null || message != challenge?.toString()) return false
+        tests?.trySend(Receipt(testId))
         return false
     }
 
@@ -165,6 +178,7 @@ internal class CloudPush(
 
     private fun clearRegistration() {
         tests = null
+        challenge = null
         val saved = current
         current = null
         runCatching { save(null) }

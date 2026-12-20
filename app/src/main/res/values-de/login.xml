@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="login_intro">Gib ein, was FossSlack für dich bei Slack ausfüllen soll. Lass die Felder leer, um dich direkt auf der Slack-Website anzumelden.</string>
+    <string name="login_intro">Gib Workspace, E-Mail-Adresse und Passwort ein, um dich direkt anzumelden. Für E-Mail-Code oder Single Sign-on nutze die Slack-Website.</string>
     <string name="login_email">E-Mail-Adresse (optional)</string>
     <string name="login_email_invalid">Gib eine gültige E-Mail-Adresse ein.</string>
     <string name="login_password">Passwort (optional)</string>
@@ -20,5 +20,13 @@
     <string name="login_confirm_forget_all">Alle gespeicherten Anmeldedaten von diesem Gerät entfernen? Deine Slack-Konten bleiben bestehen.</string>
     <string name="login_save_failed">Du bist angemeldet. FossSlack konnte deine Anmeldedaten nicht speichern.</string>
     <string name="login_accounts_unavailable">FossSlack konnte die gespeicherten Anmeldedaten nicht lesen. Du kannst sie erneut eingeben.</string>
-    <string name="login_fill_help">Falls Slack nach einem Code oder einer Bestätigung fragt, erledige diesen Schritt auf der Slack-Seite.</string>
+    <string name="login_fill_help">Auf der Website gibst du dein Passwort oder deinen Bestätigungscode direkt bei Slack ein.</string>
+    <string name="login_direct">Mit Passwort anmelden</string>
+    <string name="login_signing_in">Anmeldung läuft…</string>
+    <string name="login_direct_failed">Direkte Anmeldung fehlgeschlagen</string>
+    <string name="login_wrong_workspace">Überprüfe den Namen oder die Slack-URL deines Workspace.</string>
+    <string name="login_invalid_auth">Slack hat diese Anmeldedaten abgelehnt. Überprüfe E-Mail-Adresse und Passwort.</string>
+    <string name="login_web_required">Dieser Workspace erfordert die Anmeldung über die Slack-Website.</string>
+    <string name="login_rate_limited">Slack hat die Zahl der Anmeldeversuche vorübergehend begrenzt. Bitte warte vor dem nächsten Versuch.</string>
+    <string name="login_no_resend">Wenn du auf der Slack-Website fortfährst, sendet FossSlack dein Passwort nicht erneut.</string>
 </resources>

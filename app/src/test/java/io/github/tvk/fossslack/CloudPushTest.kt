@@ -133,6 +133,50 @@ class CloudPushTest {
         assertEquals("push.ack" to mapOf("unique_id" to "early"), f.calls.last())
     }
 
+    @Test fun targetedTestRequiresTheExactFreshEchoAndNeverWakesAsAMessage() = runTest {
+        val f = Fixture(this)
+        f.expected = null
+        f.start()
+        val challenge = f.calls.last().second.getValue("message")
+        fun echo(message: String?, test: Boolean = true, team: String = "T1", sent: Long = f.now) =
+            f.push.receive(SLACK_SENDER, team, null, sent, test, message)
+        assertFalse(echo(null))
+        assertFalse(echo("unrelated"))
+        assertFalse(echo(challenge, test = false))
+        assertFalse(echo(challenge, team = "T2"))
+        assertFalse(echo(challenge, sent = f.now - 6_000))
+        runCurrent()
+        assertEquals(PushState.TESTING, f.push.state)
+        f.push.disable()
+        runCurrent()
+        f.start()
+        val fresh = f.calls.last().second.getValue("message")
+        assertNotEquals(challenge, fresh)
+        assertFalse(echo(challenge))
+        runCurrent()
+        assertEquals(PushState.TESTING, f.push.state)
+        assertFalse(echo(fresh))
+        runCurrent()
+        assertEquals(PushState.VERIFIED, f.push.state)
+        assertTrue(f.scheduled)
+        assertFalse("push.ack" in f.methods)
+        assertFalse(echo(fresh))
+        assertTrue(f.receive())
+    }
+
+    @Test fun challengeEchoCannotReplaceAnExplicitRequiredTestId() = runTest {
+        val f = Fixture(this)
+        f.start()
+        val challenge = f.calls.last().second.getValue("message")
+        f.push.receive(SLACK_SENDER, "T1", null, f.now, true, challenge)
+        runCurrent()
+        assertEquals(PushState.TESTING, f.push.state)
+        f.receive("probe")
+        runCurrent()
+        assertEquals(PushState.VERIFIED, f.push.state)
+        assertEquals("push.ack", f.methods.last())
+    }
+
     @Test fun noDeliveryTimesOutAndRemovesPendingRegistrationOnlyOnce() = runTest {
         val f = Fixture(this)
         f.expected = null

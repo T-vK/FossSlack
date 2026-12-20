@@ -26,7 +26,8 @@ internal class SlackPresence(
 ) : PresenceConnection {
     // The web gateway requires the session in the handshake URL. Never follow a
     // redirect, pass the URL to a logger, or surface transport exceptions to the UI.
-    private val client = client.newBuilder().followRedirects(false).followSslRedirects(false)
+    private val client = client.newBuilder().cookieJar(CookieJar.NO_COOKIES)
+        .followRedirects(false).followSslRedirects(false)
         .retryOnConnectionFailure(false).build()
     private val owner = Mutex()
     private val network = MutableStateFlow(0L)
@@ -158,7 +159,7 @@ internal class SlackPresence(
             .addQueryParameter("batch_presence_aware", "1")
             .build()
         return Request.Builder().url(url)
-            .header("Cookie", session.workspaceCookie)
+            .workspaceCookie(session)
             .header("Origin", "https://app.slack.com")
             .header("User-Agent", "FossSlack/Android").build()
     }

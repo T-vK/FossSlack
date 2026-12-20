@@ -85,12 +85,12 @@
     <string name="ws_sign_out_effect">FossSlack dejará de buscar mensajes nuevos en este dispositivo.</string>
     <string name="ws_cancel">Cancelar</string>
     <string name="ws_push_title">Mensajería en la nube (FCM)</string>
-    <string name="ws_push_hint">En nuestra prueba con una sesión web, Slack rechazó el registro de notificaciones push. Si lo pruebas, FossSlack pide un token a Google y lo envía a Slack, incluso con microG.</string>
+    <string name="ws_push_hint">Inicia sesión directamente con tu contraseña para probar la mensajería en la nube. FossSlack envía a Slack un token de Google, incluso con microG, y comprueba la entrega antes de cambiar de modo.</string>
     <string name="ws_push_testing">Esperando la notificación de prueba. Las comprobaciones en segundo plano siguen activas.</string>
     <string name="ws_push_verified">Notificación de prueba recibida. Se buscarán mensajes pendientes de vez en cuando.</string>
     <string name="ws_push_unavailable">FCM no está disponible. Comprueba los Servicios de Google Play o la mensajería en la nube de microG.</string>
     <string name="ws_push_registration_failed">No se pudo registrar este teléfono en FCM.</string>
-    <string name="ws_push_session">Slack no admite notificaciones push con este tipo de inicio de sesión. Activa las alertas en tiempo real abajo para recibir mensajes al instante.</string>
+    <string name="ws_push_session">Slack ha rechazado las notificaciones push para esta sesión. Prueba a iniciar sesión directamente con contraseña o usa los avisos en tiempo real.</string>
     <string name="ws_push_slack_rejected">Slack rechazó el registro de notificaciones push. Puedes usar las notificaciones en tiempo real sin FCM.</string>
     <string name="ws_push_timeout">La notificación de prueba no llegó a tiempo.</string>
     <string name="ws_push_failed">No se pudo verificar la entrega de las notificaciones push.</string>

@@ -14,13 +14,33 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /** Only this app's own, explicitly signed-in workspace. Never log session material. */
-internal class Session(val token: String, val teamId: String, val workspaceCookie: String) {
+internal class Session private constructor(
+    val token: String,
+    val teamId: String,
+    val workspaceCookie: String,
+    val isNative: Boolean,
+) {
+    constructor(token: String, teamId: String, workspaceCookie: String) :
+        this(token, teamId, workspaceCookie, false)
+
+    companion object {
+        fun native(token: String, teamId: String): Session = Session(token, teamId, "", true)
+    }
+
     init {
-        require(token.matches(Regex("xoxc-[A-Za-z0-9._-]{8,4096}")))
-        require(workspaceCookie.matches(Regex("d=[!-~]{4,8192}")) && ';' !in workspaceCookie)
         require(teamId.matches(Regex("T[A-Z0-9]+")))
+        if (isNative) {
+            require(workspaceCookie.isEmpty() && !token.startsWith("xoxc-"))
+            require(token.length <= 8192 && token.matches(Regex("xox[a-z]+-[A-Za-z0-9._-]{8,4096}")))
+        } else {
+            require(token.matches(Regex("xoxc-[A-Za-z0-9._-]{8,4096}")))
+            require(workspaceCookie.matches(Regex("d=[!-~]{4,8192}")) && ';' !in workspaceCookie)
+        }
     }
 }
+
+// The discriminator is encrypted and authenticated, and cannot be a legacy team ID.
+private const val NATIVE_RECORD = "native:1"
 
 internal class SessionStore(context: Context) {
     private val prefs = context.getSharedPreferences("private", Context.MODE_PRIVATE)
@@ -117,7 +137,12 @@ internal class SessionStore(context: Context) {
         }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key)
-        val data = cipher.iv + cipher.doFinal((session.teamId + "\n" + session.token + "\n" + session.workspaceCookie).toByteArray())
+        val record = if (session.isNative) {
+            listOf(NATIVE_RECORD, session.teamId, session.token)
+        } else {
+            listOf(session.teamId, session.token, session.workspaceCookie)
+        }
+        val data = cipher.iv + cipher.doFinal(record.joinToString("\n").toByteArray())
         // Preferences scoped to a workspace and user can stay. Never transfer an
         // old account's scheduled status, background service or alert cursors.
         val replace = prefs.edit().remove("scheduled").remove("push").remove("keepActive").remove("realTime")
@@ -132,8 +157,10 @@ internal class SessionStore(context: Context) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, store.getKey(alias, null) as SecretKey, GCMParameterSpec(128, data, 0, 12))
         val plain = cipher.doFinal(data, 12, data.size - 12).decodeToString()
-        val (team, token, cookie) = plain.split('\n')
-        return Session(token, team, cookie)
+        val fields = plain.split('\n', limit = 4)
+        require(fields.size == 3)
+        return if (fields[0] == NATIVE_RECORD) Session.native(token = fields[2], teamId = fields[1])
+        else Session(token = fields[1], teamId = fields[0], workspaceCookie = fields[2])
     }
 
     /** Bind the FCM address to exactly this login, even for two people on one team. */

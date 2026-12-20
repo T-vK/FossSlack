@@ -30,7 +30,7 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun LoginForm(
     accounts: List<SavedAccount>, submit: (LoginDetails, Boolean) -> Unit, load: (String) -> LoginDetails?,
-    forget: (String) -> Unit, modifier: Modifier = Modifier,
+    forget: (String) -> Unit, modifier: Modifier = Modifier, submitting: Boolean = false,
 ) {
     // Keep typed credentials out of Android saved state. Selecting a row fills only its public fields.
     var workspace by remember { mutableStateOf("") }
@@ -39,6 +39,7 @@ internal fun LoginForm(
     var selectedId by remember { mutableStateOf<String?>(null) }
     var save by remember { mutableStateOf(false) }
     var reading by remember { mutableStateOf(false) }
+    val busy = reading || submitting
     var failed by remember { mutableStateOf(false) }
     val selected = accounts.firstOrNull { it.id == selectedId && it.workspace == workspace && it.email == email }
     val currentSelection by rememberUpdatedState(selected)
@@ -59,7 +60,7 @@ internal fun LoginForm(
     }
 
     fun proceed() {
-        if (!valid || reading) return
+        if (!valid || busy) return
         focus.clearFocus()
         if (selected == null || !selected.hasPassword) {
             val details = LoginDetails(workspace.trim(), email.trim(), password)
@@ -96,7 +97,7 @@ internal fun LoginForm(
         Text(stringResource(R.string.chat_open_workspace), style = MaterialTheme.typography.headlineSmall)
         Text(stringResource(R.string.login_intro), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
         if (accounts.isNotEmpty()) {
-            AccountPicker(accounts, enabled = !reading, choose = { account ->
+            AccountPicker(accounts, enabled = !busy, choose = { account ->
                 clearSelection()
                 selectedId = account?.id
                 workspace = account?.workspace.orEmpty()
@@ -112,7 +113,7 @@ internal fun LoginForm(
         }
         OutlinedTextField(
             workspace, { if (workspace != it) { clearSelection(); workspace = it } },
-            modifier = Modifier.fillMaxWidth().testTag("workspace"), singleLine = true, enabled = !reading,
+            modifier = Modifier.fillMaxWidth().testTag("workspace"), singleLine = true, enabled = !busy,
             label = { Text(stringResource(R.string.chat_workspace_url)) },
             leadingIcon = { Icon(Icons.Rounded.Domain, null) },
             placeholder = { Text(stringResource(R.string.chat_workspace_example)) },
@@ -123,7 +124,7 @@ internal fun LoginForm(
         )
         OutlinedTextField(
             email, { if (email != it) { clearSelection(); email = it } },
-            modifier = Modifier.fillMaxWidth().testTag("login-email"), singleLine = true, enabled = !reading,
+            modifier = Modifier.fillMaxWidth().testTag("login-email"), singleLine = true, enabled = !busy,
             label = { Text(stringResource(R.string.login_email)) },
             leadingIcon = { Icon(Icons.Rounded.AlternateEmail, null) },
             isError = emailError, supportingText = if (emailError) {
@@ -133,12 +134,12 @@ internal fun LoginForm(
         )
         OutlinedTextField(
             password, { if (password != it) { clearSelection(); password = it } },
-            modifier = Modifier.fillMaxWidth().testTag("login-password"), singleLine = true, enabled = !reading,
+            modifier = Modifier.fillMaxWidth().testTag("login-password"), singleLine = true, enabled = !busy,
             label = { Text(stringResource(if (reuse) R.string.login_saved_password else R.string.login_password)) },
             leadingIcon = { Icon(Icons.Rounded.Lock, null) },
             trailingIcon = if (reuse) {
                 {
-                    IconButton(onClick = ::clearSelection, enabled = !reading, modifier = Modifier.testTag("login-skip-password")) {
+                    IconButton(onClick = ::clearSelection, enabled = !busy, modifier = Modifier.testTag("login-skip-password")) {
                         Icon(Icons.Rounded.Close, stringResource(R.string.login_skip_password))
                     }
                 }
@@ -152,10 +153,10 @@ internal fun LoginForm(
         } else if (selected == null) {
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("login-save")
-                    .toggleable(save, enabled = canSave && !reading, role = Role.Checkbox) { save = it },
+                    .toggleable(save, enabled = canSave && !busy, role = Role.Checkbox) { save = it },
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Checkbox(checked = save, enabled = canSave && !reading, onCheckedChange = null)
+                Checkbox(checked = save, enabled = canSave && !busy, onCheckedChange = null)
                 Text(
                     stringResource(if (hasPassword) R.string.login_save_password else R.string.login_save_details),
                     color = if (canSave) colors.onSurface else colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
@@ -164,10 +165,26 @@ internal fun LoginForm(
         }
         if (failed) Text(stringResource(R.string.login_accounts_unavailable), color = colors.error)
         Button(
-            onClick = ::proceed, enabled = valid && !reading,
+            onClick = ::proceed, enabled = valid && !busy,
             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("continue"),
         ) {
-            Text(stringResource(R.string.chat_continue_to_slack))
+            Text(stringResource(when {
+                submitting -> R.string.login_signing_in
+                hasPassword -> R.string.login_direct
+                else -> R.string.chat_continue_to_slack
+            }))
+        }
+        if (hasPassword && !submitting) {
+            TextButton(
+                modifier = Modifier.fillMaxWidth().testTag("login-web"),
+                enabled = !busy && loginUrl(workspace) != null && (email.isBlank() || !emailError),
+                onClick = {
+                    // This path never reads the saved password or passes a typed password to the web form.
+                    focus.clearFocus()
+                    clearSelection()
+                    submit(LoginDetails(workspace.trim(), email.trim()), false)
+                },
+            ) { Text(stringResource(R.string.chat_continue_to_slack)) }
         }
         Text(stringResource(R.string.login_fill_help), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
     }

@@ -47,8 +47,9 @@ class TransportTest {
             "is_work_profile" to "true", "os_notifs_off" to "0",
         ))
         server.enqueue(MockResponse().setBody("""{"ok":true}"""))
-        assertNull(push.test(address))
-        checkPost("push.test", target)
+        val challenge = java.util.UUID.randomUUID()
+        assertNull(push.test(address, challenge))
+        checkPost("push.test", target + ("message" to challenge.toString()))
         server.enqueue(MockResponse().setBody("""{"ok":true}"""))
         push.acknowledge("probe-1")
         checkPost("push.ack", mapOf("unique_id" to "probe-1"))

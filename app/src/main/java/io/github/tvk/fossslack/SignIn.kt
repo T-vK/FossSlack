@@ -13,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -104,6 +105,22 @@ internal fun SignIn(
     var loading by remember { mutableStateOf(false) }
     var opening by remember { mutableStateOf(false) }
     var complete by remember { mutableStateOf(false) }
+    // Both routes must activate the new workspace before saving any requested sign-in details.
+    suspend fun finish(session: Session, save: LoginDetails?): Int? {
+        complete = true
+        val failure = connect(session)
+        if (failure != null) {
+            complete = false
+            return failure
+        }
+        assistant = null
+        requestedSave = null
+        val failed = save != null && withContext(Dispatchers.IO) {
+            runCatching { vault.save(save) }.isFailure
+        }
+        onSuccess(failed)
+        return null
+    }
     val back = {
         if (complete) Unit else if (start == null) onCancel() else {
             sessionStore.clearBrowser()
@@ -146,15 +163,18 @@ internal fun SignIn(
                             TextButton(onClick = { reset = false }) { Text(stringResource(R.string.cancel)) }
                         },
                     )
-                    LoginForm(accounts, submit = { details, save ->
-                        val destination = loginUrl(details.workspace)
-                        if (destination != null) {
-                            assistant = LoginAutofill(details)
-                            requestedSave = details.takeIf { save }
-                            start = destination
-                        }
-                    }, load = { id -> runCatching { vault.read(id) }.getOrNull() },
-                        forget = { id -> updateAccounts { vault.forget(id) } })
+                    LoginEntry(
+                        accounts, load = vault::read, forget = { id -> updateAccounts { vault.forget(id) } },
+                        authenticated = ::finish,
+                        web = { details, save ->
+                            val destination = loginUrl(details.workspace)
+                            if (destination != null) {
+                                assistant = LoginAutofill(details)
+                                requestedSave = details.takeIf { save }
+                                start = destination
+                            }
+                        },
+                    )
                 } else {
                     if (loading || complete) LinearProgressIndicator(Modifier.fillMaxWidth())
                     Box(Modifier.fillMaxSize()) {
@@ -237,21 +257,8 @@ internal fun SignIn(
                                         ?: return@evaluateJavascript
                                     Session(obj.getValue("token").jsonPrimitive.content, obj.getValue("team").jsonPrimitive.content, cookie)
                                 }.getOrNull() ?: return@evaluateJavascript
-                                complete = true
                                 scope.launch {
-                                    val failure = connect(session)
-                                    if (failure != null) {
-                                        issue = failure
-                                        complete = false
-                                        return@launch
-                                    }
-                                    val save = requestedSave
-                                    assistant = null
-                                    requestedSave = null
-                                    val failed = save != null && withContext(Dispatchers.IO) {
-                                        runCatching { vault.save(save) }.isFailure
-                                    }
-                                    onSuccess(failed)
+                                    if (view === browser && !complete) issue = finish(session, requestedSave)
                                 }
                             }
                         }
@@ -259,5 +266,71 @@ internal fun SignIn(
                 }
             }
         }
+    }
+}
+
+private class LoginFailure(val message: Int, val webDetails: LoginDetails)
+
+/** One direct attempt per press. A web fallback is always a separate user choice. */
+@Composable
+internal fun LoginEntry(
+    accounts: List<SavedAccount>, load: (String) -> LoginDetails?, forget: (String) -> Unit,
+    authenticated: suspend (Session, LoginDetails?) -> Int?, web: (LoginDetails, Boolean) -> Unit,
+    passwordLogin: suspend (LoginDetails) -> Session = { SlackPasswordLogin().signIn(it) },
+) {
+    val scope = rememberCoroutineScope()
+    var pending by remember { mutableStateOf(false) }
+    var failure by remember { mutableStateOf<LoginFailure?>(null) }
+    if (pending) LinearProgressIndicator(Modifier.fillMaxWidth())
+    LoginForm(accounts, load = load, forget = forget, submitting = pending, submit = { details, save ->
+        if (pending || failure != null) return@LoginForm
+        if (details.password.isEmpty()) {
+            web(details, save)
+        } else {
+            pending = true
+            scope.launch {
+                val reason = try {
+                    val session = withContext(Dispatchers.IO) { passwordLogin(details) }
+                    authenticated(session, details.takeIf { save })
+                } catch (e: SlackError) {
+                    when (e.code) {
+                        "offline" -> R.string.error_offline
+                        "ratelimited" -> R.string.login_rate_limited
+                        "wrong_workspace" -> R.string.login_wrong_workspace
+                        "invalid_auth" -> R.string.login_invalid_auth
+                        "web_signin_required" -> R.string.login_web_required
+                        else -> R.string.login_direct_failed
+                    }
+                }
+                if (reason != null) {
+                    // Retain only the identity for an optional web attempt. Never replay a rejected password.
+                    failure = LoginFailure(reason, LoginDetails(details.workspace, details.email))
+                }
+                pending = false
+            }
+        }
+    })
+    failure?.let { problem ->
+        AlertDialog(
+            onDismissRequest = { failure = null },
+            title = { Text(stringResource(R.string.login_direct_failed)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (problem.message != R.string.login_direct_failed) Text(stringResource(problem.message))
+                    Text(stringResource(R.string.login_no_resend))
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { failure = null; web(problem.webDetails, false) },
+                    modifier = Modifier.testTag("login-fallback-web"),
+                ) { Text(stringResource(R.string.chat_continue_to_slack)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { failure = null }, modifier = Modifier.testTag("login-fallback-cancel")) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
     }
 }

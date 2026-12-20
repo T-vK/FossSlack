@@ -25,6 +25,7 @@ internal class SlackRpc(
         "auth.test", "team.prefs.get", "client.userBoot", "users.list", "users.profile.get", "users.profile.set",
         "users.conversations", "users.getPresence", "users.setPresence", "users.prefs.get",
         "client.counts", "conversations.open", "conversations.info", "conversations.history", "conversations.replies", "conversations.mark", "emoji.list", "chat.postMessage", "chat.command",
+        "files.getUploadURLExternal", "files.completeUploadExternal",
         "push.add", "push.test", "push.ack", "push.remove",
     )
     override suspend fun call(method: String, args: Map<String, String>): JsonObject = withContext(Dispatchers.IO) {
@@ -45,8 +46,9 @@ internal class SlackRpc(
         val form = FormBody.Builder().apply {
             args.forEach { (key, value) -> add(key, value) }
         }.build()
-        // Even a 503 with Retry-After: 0 must never run a slash command twice.
-        val body = if (method != "chat.command") form else object : RequestBody() {
+        // A 503 with Retry-After: 0 must never replay a command, message or upload.
+        val oneShot = method.startsWith("chat.") || method.startsWith("files.")
+        val body = if (!oneShot) form else object : RequestBody() {
             override fun contentType() = form.contentType()
             override fun contentLength() = form.contentLength()
             override fun isOneShot() = true

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="upload_attach">Ajouter une pièce jointe</string>
+    <string name="upload_image">Photos et images</string>
+    <string name="upload_file">Fichiers</string>
+    <string name="upload_snippet">Extrait de code</string>
+    <string name="upload_pick">Choisissez jusqu’à 10 fichiers de 25 Mio chacun.</string>
+    <string name="upload_reading">Préparation des fichiers…</string>
+    <string name="upload_name">Nom du fichier (facultatif)</string>
+    <string name="upload_plain">Texte brut</string>
+    <string name="upload_syntax">Syntaxe</string>
+    <string name="upload_code">Code ou texte</string>
+    <string name="upload_confirm">Joindre</string>
+    <string name="upload_remove">Retirer %1$s</string>
+    <string name="upload_empty">Choisissez un fichier ou un extrait non vide.</string>
+    <string name="upload_too_large">Chaque fichier peut peser jusqu’à 25 Mio.</string>
+    <string name="upload_too_many">Vous pouvez joindre jusqu’à 10 fichiers par message.</string>
+    <string name="upload_bad_name">Choisissez un nom de fichier plus court.</string>
+    <string name="upload_unreadable">Impossible de lire ce fichier. Sélectionnez-le à nouveau.</string>
+    <string name="upload_snippet_large">Les extraits peuvent peser jusqu’à 1 Mo.</string>
+    <string name="upload_snippet_type">Choisissez une autre syntaxe pour cet extrait.</string>
+    <string name="upload_transfer">Échec de l’envoi. Vos fichiers n’ont pas été partagés.</string>
+    <string name="upload_unconfirmed">Slack n’a pas confirmé l’envoi. Vérifiez la conversation avant de réessayer.</string>
+    <string name="upload_disabled">Cet espace de travail limite l’envoi de fichiers.</string>
+    <string name="upload_storage">Cet espace de travail a atteint sa limite d’envoi.</string>
+    <string name="upload_command">Envoyez les commandes slash séparément des pièces jointes.</string>
+</resources>

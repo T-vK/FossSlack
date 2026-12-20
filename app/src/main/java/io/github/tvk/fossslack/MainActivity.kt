@@ -424,6 +424,8 @@ class MainActivity : ComponentActivity(), Actions {
         userInteraction() // Soft keyboard input may not dispatch a key event.
         controller.draft(text)
     }
+    override fun addAttachments(files: List<UploadAttachment>) = controller.addAttachments(files)
+    override fun removeAttachment(file: UploadAttachment) = controller.removeAttachment(file)
     override fun send() = controller.send()
     override fun confirmCommand(command: SlashCommand) = controller.confirmCommand(command)
     override fun dismissCommand() = controller.dismissCommand()

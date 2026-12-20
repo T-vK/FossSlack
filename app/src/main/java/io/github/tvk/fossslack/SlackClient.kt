@@ -9,13 +9,13 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
-private val conversationId = Regex("[CGD][A-Z0-9]+")
+internal val conversationId = Regex("[CGD][A-Z0-9]+")
 private val conversationSections = listOf("channels", "groups", "ims", "mpims")
 private val userIdPattern = Regex("[UW][A-Z0-9]+")
 private val unavailableContactFlags = listOf(
     "deleted", "is_bot", "is_app_user", "is_restricted", "is_ultra_restricted", "is_invited_user",
 )
-private val slackTimestamp = Regex("[0-9]{1,14}(?:\\.[0-9]{1,9})?")
+internal val slackTimestamp = Regex("[0-9]{1,14}(?:\\.[0-9]{1,9})?")
 private val avatarFields = listOf("image_192", "image_72", "image_128", "image_48", "image_512", "image_32", "image_24")
 private val messageSubtypes = setOf("", "bot_message", "file_share", "thread_broadcast", "reply_broadcast", "me_message")
 private val whitespace = Regex("\\s+")
@@ -68,6 +68,7 @@ internal class SlackClient(
     private val now: () -> Long = { System.nanoTime() / 1_000_000L },
 ) : Slack {
     override val profile = Profile(rpc)
+    private val uploads by lazy { SlackUploads(rpc) }
     private val accountLock = Mutex()
     private var identity: Account? = null
     private val refreshLock = Mutex()
@@ -610,11 +611,15 @@ internal class SlackClient(
         if (text.isBlank()) throw SlackError("no_text")
         if (text.startsCommand()) throw SlackError("command_syntax")
         if (threadTs != null && !slackTimestamp.matches(threadTs)) throw SlackError("invalid_ts")
-        val escaped = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        val escaped = messageMrkdwn(text)
         val args = channel(roomId) + mapOf(
             "text" to escaped, "unfurl_links" to "false", "unfurl_media" to "false",
         )
         rpc.call("chat.postMessage", if (threadTs == null) args else args + ("thread_ts" to threadTs))
+    }
+
+    override suspend fun upload(roomId: String, text: String, threadTs: String?, files: List<UploadAttachment>) {
+        uploads.send(roomId, text, threadTs, files)
     }
 
     override suspend fun command(command: SlashCommand): CommandReceipt {

@@ -1,0 +1,17 @@
+<resources>
+    <string name="format_toggle">Text formatieren</string>
+    <string name="format_bold">Fett</string>
+    <string name="format_italic">Kursiv</string>
+    <string name="format_strike">Durchgestrichen</string>
+    <string name="format_link">Link hinzufügen</string>
+    <string name="format_code">Inline-Code</string>
+    <string name="format_block">Codeblock</string>
+    <string name="format_quote">Zitat</string>
+    <string name="format_bullets">Aufzählung</string>
+    <string name="format_numbers">Nummerierte Liste</string>
+    <string name="format_url">Webadresse</string>
+    <string name="format_label">Linktext (optional)</string>
+    <string name="format_invalid_url">Gib eine HTTP- oder HTTPS-Adresse ohne Leerzeichen oder Anmeldedaten ein.</string>
+    <string name="format_invalid_label">Verwende eine Zeile ohne &lt;, &gt; oder |.</string>
+    <string name="format_insert">Einfügen</string>
+</resources>

@@ -14,6 +14,8 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.TextFormat
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material3.*
@@ -28,6 +30,8 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -54,7 +58,7 @@ internal fun Conversation(room: Room, state: Screen, actions: Actions) {
                 if (thread == null) RoomNotifications(room) { actions.setNotifyMode(room, it) }
             },
         )
-        key(thread?.id) {
+        key(state.account?.userId, room.id, thread?.id) {
             val list = if (thread == null) roomList else rememberLazyListState()
             Surface(Modifier.weight(1f).fillMaxWidth()) {
                 when {
@@ -64,7 +68,7 @@ internal fun Conversation(room: Room, state: Screen, actions: Actions) {
                     else -> Empty(stringResource(R.string.chat_retry))
                 }
             }
-            Composer(state.draft, state.sending, thread != null, actions)
+            Composer(state, actions)
         }
     }
 }
@@ -225,16 +229,42 @@ private fun MessageRow(message: Message, time: String, openThread: ((Message) ->
 }
 
 @Composable
-private fun Composer(draft: String, sending: Boolean, replying: Boolean, actions: Actions) {
+private fun Composer(state: Screen, actions: Actions) {
+    val replying = state.thread != null
+    val draft = state.draft
+    val sending = state.sending
+    val files = state.attachments
+    var formatting by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf(false) }
+    var field by remember { mutableStateOf(TextFieldValue(draft, TextRange(draft.length))) }
+    // Keep selection and IME composition local. The controller owns draft text across navigation.
+    val value = if (field.text == draft) field else TextFieldValue(draft, TextRange(draft.length))
+    SideEffect { if (field.text != draft) field = value }
+    val update: (TextFieldValue) -> Unit = { next ->
+        field = next
+        if (next.text != draft) actions.draft(next.text)
+    }
+    if (picking) AttachmentPicker(
+        existingCount = files.size, onAdd = actions::addAttachments, onDismiss = { picking = false },
+    )
+    AttachmentStrip(files, !sending, actions::removeAttachment)
+    if (formatting) FormattingToolbar(value, update, enabled = !sending)
     val colors = MaterialTheme.colorScheme
     val fieldLabel = stringResource(if (replying) R.string.chat_thread_reply else R.string.chat_message)
     Row(
-        Modifier.fillMaxWidth().padding(12.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp),
         verticalAlignment = Alignment.Bottom,
     ) {
+        IconButton(
+            onClick = { picking = true }, enabled = !sending && files.size < MAX_UPLOAD_FILES,
+            modifier = Modifier.testTag("attach"),
+        ) { Icon(Icons.Rounded.Add, stringResource(R.string.upload_attach)) }
+        IconToggleButton(
+            checked = formatting, onCheckedChange = { formatting = it }, enabled = !sending,
+            modifier = Modifier.testTag("format-toggle"),
+        ) { Icon(Icons.Rounded.TextFormat, stringResource(R.string.format_toggle)) }
         BasicTextField(
-            value = draft, onValueChange = actions::draft,
+            value = value, onValueChange = update,
             modifier = Modifier.weight(1f).testTag("draft").semantics { contentDescription = fieldLabel },
             maxLines = 5, readOnly = sending, cursorBrush = SolidColor(colors.primary),
             textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
@@ -250,8 +280,9 @@ private fun Composer(draft: String, sending: Boolean, replying: Boolean, actions
                 inner()
             }
         }
+        Spacer(Modifier.width(6.dp))
         FilledIconButton(
-            onClick = actions::send, enabled = draft.isNotBlank() && !sending,
+            onClick = actions::send, enabled = (draft.isNotBlank() || files.isNotEmpty()) && !sending,
             modifier = Modifier.size(48.dp).testTag("send"),
         ) {
             if (sending) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)

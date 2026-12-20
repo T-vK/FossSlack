@@ -1,7 +1,9 @@
-FossSlack is an unofficial Android client for Slack. Sign in to your Slack workspace, read conversations, reply in threads, view images, and set your status and availability. Switch between accounts and optionally save encrypted sign-in details on your phone. One account is active at a time.
+FossSlack is an unofficial Android client for Slack. Sign in to your Slack workspace, read conversations, reply in threads, format messages, share photos, files and code snippets, and set your status and availability. Switch between accounts and optionally save encrypted sign-in details on your phone. One account is active at a time.
 
-Sort chats by recent activity, filter unread messages and save favorites. Browse muted chats in Archive. Keep mentions-only channels in Home without moving them up for every message. Choose regular checks or real-time alerts without Google Play services or Firebase. For optional cloud messaging, sign in directly with your password. This uses Play services or microG and contacts Google. A successful Slack test push replaces frequent background polling with on-demand checks. Real-time mode increases battery use. Android background restrictions and connectivity can affect delivery.
+Sort chats by recent activity, filter unread messages and save favorites. Browse muted chats in Archive. Keep mentions-only channels in Home without moving them up for every message.
 
-Follow your system language or choose English, German, French or Spanish. Use your workspace’s status suggestions or schedule a custom status.
+Choose periodic checks or a live connection without Google services. For optional cloud messaging, sign in directly with your password. This uses Play services or microG and contacts Google. A successful Slack test push replaces frequent background polling with on-demand checks. Run a private 10-second test to check delivery on your phone. A live connection uses more battery. Android background restrictions and connectivity can affect delivery.
+
+Follow your system language or choose English, German, French or Spanish. Use your workspace’s status suggestions or schedule a custom status. Set a timer to return from Active to Auto.
 
 A Slack account and internet connection are required. FossSlack is independent of Slack Technologies.

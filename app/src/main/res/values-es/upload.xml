@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="upload_attach">Añadir archivo adjunto</string>
+    <string name="upload_image">Fotos e imágenes</string>
+    <string name="upload_file">Archivos</string>
+    <string name="upload_snippet">Fragmento de código</string>
+    <string name="upload_pick">Elige hasta 10 archivos de 25 MiB cada uno.</string>
+    <string name="upload_reading">Preparando archivos…</string>
+    <string name="upload_name">Nombre del archivo (opcional)</string>
+    <string name="upload_plain">Texto sin formato</string>
+    <string name="upload_syntax">Sintaxis</string>
+    <string name="upload_code">Código o texto</string>
+    <string name="upload_confirm">Adjuntar</string>
+    <string name="upload_remove">Quitar %1$s</string>
+    <string name="upload_empty">Elige un archivo o fragmento que tenga contenido.</string>
+    <string name="upload_too_large">Cada archivo puede tener hasta 25 MiB.</string>
+    <string name="upload_too_many">Puedes adjuntar hasta 10 archivos por mensaje.</string>
+    <string name="upload_bad_name">Elige un nombre de archivo más corto.</string>
+    <string name="upload_unreadable">No se pudo leer el archivo. Vuelve a seleccionarlo.</string>
+    <string name="upload_snippet_large">Los fragmentos pueden tener hasta 1 MB.</string>
+    <string name="upload_snippet_type">Elige otra sintaxis para este fragmento.</string>
+    <string name="upload_transfer">Error de subida. Los archivos no se han compartido.</string>
+    <string name="upload_unconfirmed">Slack no confirmó la subida. Revisa la conversación antes de volver a intentarlo.</string>
+    <string name="upload_disabled">Este espacio de trabajo restringe la subida de archivos.</string>
+    <string name="upload_storage">Este espacio de trabajo ha alcanzado el límite de subida.</string>
+    <string name="upload_command">Envía los comandos de barra y los archivos adjuntos por separado.</string>
+</resources>

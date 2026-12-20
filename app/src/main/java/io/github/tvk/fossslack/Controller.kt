@@ -53,7 +53,8 @@ internal class Controller(
     private var pauseUntil = 0L
     private data class Target(val roomId: String, val threadTs: String? = null)
     private val target get() = screen.room?.let { Target(it.id, screen.thread?.id) }
-    private val drafts = mutableMapOf<Target, String>()
+    private class Draft(val text: String, val files: List<UploadAttachment>)
+    private val drafts = mutableMapOf<Target, Draft>()
     private val sending = mutableSetOf<Target>()
     private var roomHistory = emptyList<Message>()
     private var viewRevision = 0L
@@ -146,7 +147,7 @@ internal class Controller(
             "invalid_status", "invalid_emoji", "status_text_too_long" -> UiError(R.string.error_invalid_status)
             "schedule_failed" -> UiError(R.string.error_schedule)
             "msg_too_long" -> UiError(R.string.error_too_long)
-            else -> UiError(R.string.error_failed, e.code)
+            else -> uploadError(e.code)?.let { UiError(it) } ?: UiError(R.string.error_failed, e.code)
         }
         if (automatic) transientProblem = text
         val retry = automatic && (e.code == "offline" || e.code == "ratelimited" || e.code.startsWith("http_5"))
@@ -690,12 +691,14 @@ internal class Controller(
     private fun show(room: Room, parent: Message?, messages: List<Message>) {
         val client = slack ?: return
         val key = Target(room.id, parent?.id)
+        if (screen.room?.id != room.id) dropFileDrafts()
+        val draft = drafts[key]
         viewRevision++
         conversation?.cancel()
         liveReload?.cancel()
         mutable.update {
-            it.copy(room = room, thread = parent, messages = messages, draft = drafts[key].orEmpty(),
-                pendingCommand = null, commandReceipt = null,
+            it.copy(room = room, thread = parent, messages = messages, draft = draft?.text.orEmpty(),
+                attachments = draft?.files.orEmpty(), pendingCommand = null, commandReceipt = null,
                 sending = key in sending, loading = true, error = null)
         }
         conversation = scope.launch(jobs) {
@@ -786,29 +789,55 @@ internal class Controller(
         } else goToInbox()
     }
 
+    // Keep room and thread drafts independent. Release temporary file handles and
+    // their captions together when leaving the room, preserving plain text drafts.
+    private fun dropFileDrafts() {
+        drafts.values.removeAll { it.files.isNotEmpty() }
+    }
+
     private fun goToInbox() {
+        dropFileDrafts()
         viewRevision++
         conversation?.cancel()
         liveReload?.cancel()
         roomHistory = emptyList()
         mutable.update {
             it.copy(room = null, thread = null, messages = emptyList(), loading = false, draft = "", sending = false,
-                pendingCommand = null, commandReceipt = null)
+                attachments = emptyList(), pendingCommand = null, commandReceipt = null)
         }
         monitor()
     }
 
-    fun draft(text: String) {
+    fun draft(text: String) = updateDraft(text = text)
+
+    fun addAttachments(files: List<UploadAttachment>) {
+        if (files.isEmpty() || screen.sending || target == null) return
+        if (files.size > MAX_UPLOAD_FILES - screen.attachments.size) {
+            error(UiError(R.string.upload_too_many))
+            return
+        }
+        updateDraft(files = screen.attachments + files)
+    }
+
+    fun removeAttachment(file: UploadAttachment) {
+        if (file in screen.attachments) updateDraft(files = screen.attachments - file)
+    }
+
+    private fun updateDraft(text: String = screen.draft, files: List<UploadAttachment> = screen.attachments) {
         val key = target ?: return
         if (key in sending) return
-        drafts[key] = text
-        mutable.update { it.copy(draft = text, pendingCommand = null, commandReceipt = null) }
+        if (text.isEmpty() && files.isEmpty()) drafts.remove(key) else drafts[key] = Draft(text, files)
+        mutable.update { it.copy(draft = text, attachments = files, pendingCommand = null, commandReceipt = null) }
     }
 
     fun send() {
         val room = screen.room ?: return
         if (screen.sending || screen.pendingCommand != null) return
         if (screen.draft.startsCommand()) {
+            if (screen.attachments.isNotEmpty()) {
+                error(UiError(R.string.upload_command))
+                return
+            }
             val account = screen.account ?: return
             try {
                 val command = parseCommand(screen.draft, room, screen.thread?.id, account, screen.inbox)
@@ -834,18 +863,20 @@ internal class Controller(
         val client = slack ?: return
         val key = target ?: return
         val text = screen.draft
-        if (text.isBlank() || !sending.add(key)) return
+        val files = screen.attachments
+        if ((text.isBlank() && files.isEmpty()) || !sending.add(key)) return
         mutable.update { it.copy(sending = true, error = null, pendingCommand = null, commandReceipt = null) }
         scope.launch(jobs) {
             try {
                 val receipt = if (command != null) client.command(command) else {
-                    client.send(key.roomId, text, key.threadTs)
+                    if (files.isEmpty()) client.send(key.roomId, text, key.threadTs)
+                    else client.upload(key.roomId, text, key.threadTs, files)
                     null
                 }
                 currentCoroutineContext().ensureActive()
                 drafts.remove(key)
                 if (target == key) {
-                    mutable.update { it.copy(draft = "", commandReceipt = receipt) }
+                    mutable.update { it.copy(draft = "", attachments = emptyList(), commandReceipt = receipt) }
                     if (receipt == null) loadConversation(client, key)
                 } else if (key.threadTs != null && target == Target(key.roomId)) {
                     refreshVisibleConversation()

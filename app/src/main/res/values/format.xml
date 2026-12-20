@@ -1,0 +1,17 @@
+<resources>
+    <string name="format_toggle">Text formatting</string>
+    <string name="format_bold">Bold</string>
+    <string name="format_italic">Italic</string>
+    <string name="format_strike">Strikethrough</string>
+    <string name="format_link">Add link</string>
+    <string name="format_code">Inline code</string>
+    <string name="format_block">Code block</string>
+    <string name="format_quote">Quote</string>
+    <string name="format_bullets">Bulleted list</string>
+    <string name="format_numbers">Numbered list</string>
+    <string name="format_url">Web address</string>
+    <string name="format_label">Link text (optional)</string>
+    <string name="format_invalid_url">Enter an HTTP or HTTPS address without spaces or sign-in details.</string>
+    <string name="format_invalid_label">Use one line without &lt;, &gt; or |.</string>
+    <string name="format_insert">Insert</string>
+</resources>

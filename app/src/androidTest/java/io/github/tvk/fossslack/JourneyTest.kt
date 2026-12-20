@@ -52,6 +52,62 @@ class JourneyTest {
         it.tag == room && it.id == ALERT_ID
     }?.notification
 
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun failedSnippetKeepsFormattedDraftAndRemovingItSendsOnlyTheMessage() {
+        val controller = app.controller
+        check(controller.state.value.account == null && SessionStore(app).load() == null)
+        val fixture = WorkspaceRpc()
+        val tickets = mutableListOf<Map<String, String>>()
+        val client = SlackClient(Rpc { method, args ->
+            if (method == "files.getUploadURLExternal") {
+                tickets.add(args)
+                throw SlackError("upload_ticket")
+            }
+            fixture.call(method, args)
+        })
+        try {
+            instrumentation.runOnMainSync { controller.restore(client) }
+            ActivityScenario.launch(MainActivity::class.java).use {
+                ui.onNodeWithTag("room-$DM").performClick()
+                val draft = ui.onNodeWithTag("draft")
+                val send = ui.onNodeWithTag("send")
+                draft.performTextReplacement("Review <@U2> & notes")
+                ui.onNodeWithTag("format-toggle").performClick()
+                draft.performTextInputSelection(androidx.compose.ui.text.TextRange(0, 6))
+                ui.onNodeWithTag("format-bold").performClick()
+                draft.assertTextContains("*Review* <@U2> & notes")
+
+                ui.onNodeWithTag("attach").performClick()
+                ui.onNodeWithTag("upload-snippet").performClick()
+                val code = "  echo café"
+                ui.onNodeWithTag("snippet-code").performScrollTo().performTextReplacement(code)
+                ui.onNodeWithTag("snippet-attach").performClick()
+                ui.onNodeWithText("snippet.txt").assertIsDisplayed()
+                send.performClick()
+                ui.onNodeWithTag("dismiss-error").performClick()
+                draft.assertTextContains("*Review* <@U2> & notes")
+                ui.runOnIdle {
+                    assertTrue(fixture.posts.isEmpty())
+                    assertEquals(mapOf("filename" to "snippet.txt", "snippet_type" to "text",
+                        "length" to code.toByteArray().size.toString()), tickets.single())
+                }
+
+                ui.onNodeWithTag("upload-remove-0").performClick()
+                ui.onNodeWithText("snippet.txt").assertDoesNotExist()
+                send.performClick()
+                ui.onNodeWithText("Review <@U2> & notes").assertExists()
+                ui.runOnIdle {
+                    assertEquals(1, tickets.size)
+                    assertEquals(listOf("*Review* &lt;@U2&gt; &amp; notes"), fixture.posts)
+                    assertTrue(controller.state.value.draft.isEmpty())
+                }
+            }
+        } finally {
+            instrumentation.runOnMainSync { controller.restore(null) }
+        }
+    }
+
+
     @Test fun slashDraftRequiresConfirmationAndUsesTheCommandApiWithoutPostingChatText() {
         val controller = app.controller
         check(controller.state.value.account == null && SessionStore(app).load() == null)

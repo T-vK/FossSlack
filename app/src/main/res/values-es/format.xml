@@ -1,0 +1,17 @@
+<resources>
+    <string name="format_toggle">Formato de texto</string>
+    <string name="format_bold">Negrita</string>
+    <string name="format_italic">Cursiva</string>
+    <string name="format_strike">Tachado</string>
+    <string name="format_link">Añadir enlace</string>
+    <string name="format_code">Código en línea</string>
+    <string name="format_block">Bloque de código</string>
+    <string name="format_quote">Cita</string>
+    <string name="format_bullets">Lista con viñetas</string>
+    <string name="format_numbers">Lista numerada</string>
+    <string name="format_url">Dirección web</string>
+    <string name="format_label">Texto del enlace (opcional)</string>
+    <string name="format_invalid_url">Introduce una dirección HTTP o HTTPS sin espacios ni credenciales.</string>
+    <string name="format_invalid_label">Usa una sola línea sin &lt;, &gt; ni |.</string>
+    <string name="format_insert">Insertar</string>
+</resources>

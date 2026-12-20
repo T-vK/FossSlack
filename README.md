@@ -10,7 +10,7 @@ A small, unofficial Android client for Slack with one active workspace at a time
 <img src="metadata/en-US/images/phoneScreenshots/1.png" width="23%" alt="Home with Archive, status and availability badges, recent conversations and unread counts">
 <img src="metadata/en-US/images/phoneScreenshots/2.png" width="23%" alt="Favorites with drag handles in a custom order">
 <img src="metadata/en-US/images/phoneScreenshots/3.png" width="23%" alt="Profile menu with status, availability, account switching and sign-out">
-<img src="metadata/en-US/images/phoneScreenshots/4.png" width="23%" alt="Settings with a profile shortcut, theme, language and background alerts">
+<img src="metadata/en-US/images/phoneScreenshots/4.png" width="23%" alt="Settings with a profile shortcut, theme, language and a private FCM test">
 </p>
 
 <details>
@@ -18,7 +18,7 @@ A small, unofficial Android client for Slack with one active workspace at a time
 <p>
 <img src="metadata/en-US/images/phoneScreenshots/7.png" width="23%" alt="Home in dark mode">
 <img src="metadata/en-US/images/phoneScreenshots/8.png" width="23%" alt="Language picker with Follow system, English, Deutsch, Français and Español">
-<img src="metadata/en-US/images/phoneScreenshots/5.png" width="22.4%" alt="Message thread with an image, emoji and replies">
+<img src="metadata/en-US/images/phoneScreenshots/5.png" width="22.4%" alt="Thread with an image, replies and the text formatting toolbar">
 <img src="metadata/en-US/images/phoneScreenshots/6.png" width="22.4%" alt="Status editor with presets and scheduling">
 </p>
 </details>
@@ -67,6 +67,13 @@ FossSlack connects directly to Slack. Workspaces that require an external identi
 - Tap your picture to see your workspace and full status. Tap the status row to edit or clear it. A workspace suggestion fills in the emoji, text and clear time. You can edit all three. If there are no usable workspace suggestions, FossSlack offers four presets in your app language.
 - **Later** schedules one upcoming status on this device. **End of day** clears it at midnight after the chosen start, in your local time zone. Android may delay the start when asleep or offline. Slack clears the published status at its expiration time. FossSlack skips a delayed status if it has already expired.
 
+## Write messages and share files
+
+- Tap the underlined **A** next to the message field. Select text to format it, or tap a style before typing. The toolbar supports bold, italics, strikethrough, links, inline code, code blocks, quotes and lists. Scroll the toolbar sideways for more options. The draft shows Slack’s formatting characters.
+- Tap **+** to attach photos, documents or a code snippet. For snippets, choose the syntax and optionally enter a file name. Review the attachments above the message field and remove any you don’t want. You can send them with or without a caption, including in a thread.
+- Select up to 10 files per message. FossSlack limits files to 25 MiB each and snippets to 1 MB of UTF-8 text. Your workspace may have additional restrictions. Android grants access to the selected documents. Leaving the conversation discards unsent attachments and their captions.
+- If an upload fails, the draft remains available in the conversation. If Slack doesn’t confirm the final share, check the conversation before retrying to avoid posting twice. FossSlack uses Slack’s [upload URLs](https://docs.slack.dev/reference/methods/files.getUploadURLExternal/) and [completion method](https://docs.slack.dev/reference/methods/files.completeUploadExternal/).
+
 ## Slash commands
 
 Start a draft with a slash, for example `/remind me to check the build in 5 minutes`. Tap Send, review the destination and choose **Run command**. For channel reminders, use the actual channel and select a unique name, handle or `@me`. A channel reminder will be visible to its members. Commands go to Slack separately from ordinary messages. A failure keeps the draft for review. Check Slack before retrying an uncertain result. Command availability and interactive responses depend on the workspace and account.
@@ -87,13 +94,9 @@ Your photo and one-to-one chats show the status emoji at bottom left and availab
 
 ## Availability
 
-Tap your avatar to choose an availability mode in your profile. The selected mode describes what FossSlack does. The dot shows [Slack’s reported availability](https://docs.slack.dev/apis/web-api/user-presence-and-status/), which can lag or differ from the selected mode. FossSlack subscribes to your own availability and falls back to asking Slack directly when live updates are unavailable. A scheduled profile status changes the text and emoji independently.
+Tap your avatar to choose **Active**, **Away** or **Auto**. The dot shows [Slack’s reported availability](https://docs.slack.dev/apis/web-api/user-presence-and-status/), which can lag behind your selection. Scheduled status text and emoji are independent.
 
-- **Auto** is the default. FossSlack reports foreground input and checks every 45 seconds that the unlocked phone still has the app in focus while you read. Pull down to refresh availability and messages.
-- **Away** sets Slack’s manual override. Switching to Auto or Active clears it.
-- **Active** asks for confirmation. Leave the timer off to stay Active indefinitely or choose how long to stay Active before automatically returning to Auto. Tap Active again to adjust the timer. FossSlack asks Slack to use automatic presence and sends an activity signal every 20–25 seconds, including in the background. A real input signal restarts the timer. Others may see you as available even when you’re away. The signal contains a type, ID and reason. It contains no typed text or touch coordinates. Slack controls the final result.
-
-Active mode requires notifications and can significantly increase battery use. Its ongoing notification has a **Use Auto** action that leaves your message alerts unchanged. **Stop all** also turns off message alerts. Active mode does not turn on DM or mention alerts by itself. Android may let you dismiss an ongoing notification. Use the availability selector to check the current mode.
+When confirming **Active**, set a timer to return to Auto or leave it off to stay Active indefinitely. Tap Active again to adjust the timer. FossSlack sends activity signals in the background, so others may see you as available even when you’re away. This uses extra battery and requires an ongoing notification. Tap **Use Auto** on that notification to end Active mode without changing your message notifications.
 
 ## Notifications
 
@@ -101,11 +104,11 @@ Open **⋮ → Settings → Message notifications** and allow Android notificati
 
 - **Cloud messaging (FCM)** wakes the app to fetch messages from Slack and reduces battery use. Sign in directly with your Slack password. Enable Google Play services or microG with device registration and cloud messaging. Wait for **FCM connected**. A periodic job checks for missed top-level messages roughly every 15 minutes when Android permits.
 - **Live connection** keeps Slack connected with the screen off and warns after 30 seconds offline. It also checks for missed messages. This uses more battery. **Allow unrestricted battery use** opens the Android approval prompt.
-- **Periodic checks** looks for unread DMs and mentions roughly every 15 seconds. Live and periodic delivery work without Google services. Both show an ongoing notification.
+- **Periodic checks** scan for unread DMs and mentions roughly every 15 seconds. Live and periodic delivery work without Google services. Both show an ongoing notification.
 
 **Test your phone privately.** Under Cloud messaging, tap **Test FCM in 10 seconds**. Lock the phone. FossSlack asks Slack to send a test to this installation. A matching push produces an **FCM test received** notification. The test posts nothing to any conversation and leaves your delivery method unchanged. An error or timeout appears in Settings. Slack’s mobile notification preferences, quiet hours, desktop activity and chat mutes still affect ordinary messages. [Setup, privacy and limitations](docs/ANDROID_PUSH.md).
 
-After a reboot, unlock the phone once so FossSlack can access its encrypted session. Cloud messaging can wake a closed app. Active mode and real-time alerts attempt to restart after reboot or an app update. After force-stopping FossSlack, reopen it to restart alerts. Android restrictions, a stopped service, Slack rate limits and connection loss can delay or prevent delivery, including the disconnect warning. The warning checks the Slack connection, not end-to-end notification delivery.
+After a reboot, unlock the phone once so FossSlack can access its encrypted session. Cloud messaging can wake a closed app. Active mode and live connections attempt to restart after reboot or an app update. After force-stopping FossSlack, reopen it to restart alerts. Android restrictions, a stopped service, Slack rate limits and connection loss can delay or prevent delivery, including the disconnect warning. The warning checks the Slack connection, not end-to-end notification delivery.
 
 ## Privacy
 

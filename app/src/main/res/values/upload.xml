@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="upload_attach">Add attachment</string>
+    <string name="upload_image">Photos and images</string>
+    <string name="upload_file">Files</string>
+    <string name="upload_snippet">Code snippet</string>
+    <string name="upload_pick">Choose up to 10 files, 25 MiB each.</string>
+    <string name="upload_reading">Preparing files…</string>
+    <string name="upload_name">File name (optional)</string>
+    <string name="upload_plain">Plain text</string>
+    <string name="upload_syntax">Syntax</string>
+    <string name="upload_code">Code or text</string>
+    <string name="upload_confirm">Attach</string>
+    <string name="upload_remove">Remove %1$s</string>
+    <string name="upload_empty">Choose a file or snippet with content.</string>
+    <string name="upload_too_large">Each file can be up to 25 MiB.</string>
+    <string name="upload_too_many">Attach up to 10 files per message.</string>
+    <string name="upload_bad_name">Choose a shorter file name.</string>
+    <string name="upload_unreadable">Couldn’t read this file. Select it again.</string>
+    <string name="upload_snippet_large">Snippets can be up to 1 MB.</string>
+    <string name="upload_snippet_type">Choose a different syntax for this snippet.</string>
+    <string name="upload_transfer">Upload failed. Your files haven’t been shared.</string>
+    <string name="upload_unconfirmed">Slack didn’t confirm the upload. Check the conversation before retrying.</string>
+    <string name="upload_disabled">This workspace restricts file uploads.</string>
+    <string name="upload_storage">This workspace has reached its upload limit.</string>
+    <string name="upload_command">Send a slash command separately from attachments.</string>
+</resources>

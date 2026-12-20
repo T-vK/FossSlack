@@ -89,6 +89,8 @@ internal interface Slack {
     /** Parent when returned by Slack, followed by replies in chronological order. */
     suspend fun replies(roomId: String, threadTs: String, after: String? = null): List<Message>
     suspend fun send(roomId: String, text: String, threadTs: String? = null)
+    suspend fun upload(roomId: String, text: String, threadTs: String?, files: List<UploadAttachment>): Unit =
+        throw SlackError("unknown_method")
     suspend fun command(command: SlashCommand): CommandReceipt = throw SlackError("unknown_method")
     suspend fun mark(roomId: String, timestamp: String)
     suspend fun presence(value: Presence)
@@ -115,6 +117,7 @@ data class Screen(
     val alerts: Boolean = false,
     val error: UiError? = null,
     val draft: String = "",
+    val attachments: List<UploadAttachment> = emptyList(),
     val pendingCommand: SlashCommand? = null,
     val commandReceipt: CommandReceipt? = null,
     val checkingLogin: Boolean = true,
@@ -177,6 +180,8 @@ interface Actions {
     fun back()
     fun refresh()
     fun draft(text: String)
+    fun addAttachments(files: List<UploadAttachment>) {}
+    fun removeAttachment(file: UploadAttachment) {}
     fun send()
     fun confirmCommand(command: SlashCommand) {}
     fun dismissCommand() {}

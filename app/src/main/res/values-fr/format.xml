@@ -1,0 +1,17 @@
+<resources>
+    <string name="format_toggle">Mise en forme du texte</string>
+    <string name="format_bold">Gras</string>
+    <string name="format_italic">Italique</string>
+    <string name="format_strike">Barré</string>
+    <string name="format_link">Ajouter un lien</string>
+    <string name="format_code">Code en ligne</string>
+    <string name="format_block">Bloc de code</string>
+    <string name="format_quote">Citation</string>
+    <string name="format_bullets">Liste à puces</string>
+    <string name="format_numbers">Liste numérotée</string>
+    <string name="format_url">Adresse web</string>
+    <string name="format_label">Texte du lien (facultatif)</string>
+    <string name="format_invalid_url">Saisissez une adresse HTTP ou HTTPS sans espaces ni identifiants.</string>
+    <string name="format_invalid_label">Utilisez une seule ligne sans &lt;, &gt; ni |.</string>
+    <string name="format_insert">Insérer</string>
+</resources>

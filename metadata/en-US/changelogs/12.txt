@@ -1,0 +1,3 @@
+• Tap the underlined A to format text, add links, quote a message or create lists and code blocks.
+• Tap + to attach images, files and code snippets to messages and thread replies. Add an optional caption or send just the files.
+• Review attachments before sending. If an upload fails, the draft stays in the conversation.

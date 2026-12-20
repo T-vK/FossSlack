@@ -179,10 +179,22 @@ private fun availability(active: Boolean?) = stringResource(when (active) {
 private val Screen.presenceMode get() = if (keepActive) Presence.ACTIVE else inbox?.presence
 
 @Composable
-private fun AvailabilityPicker(selected: Presence, select: (Presence) -> Unit) {
+private fun AvailabilityPicker(selected: Presence, until: Long?, select: (Presence, Int?) -> Unit) {
     val colors = MaterialTheme.colorScheme
+    var confirming by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(stringResource(R.string.ws_availability), style = MaterialTheme.typography.titleMedium)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                stringResource(R.string.ws_availability), Modifier.weight(1f),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            if (selected == Presence.ACTIVE && until != null) {
+                Text(
+                    stringResource(R.string.active_auto_at, activeTime(LocalContext.current, until)),
+                    Modifier.testTag("active-until"), style = MaterialTheme.typography.labelLarge, color = colors.primary,
+                )
+            }
+        }
         Row(
             Modifier.fillMaxWidth().testTag("profile-presence").selectableGroup()
                 .background(colors.surfaceVariant, RoundedCornerShape(15.dp)).padding(4.dp),
@@ -198,7 +210,10 @@ private fun AvailabilityPicker(selected: Presence, select: (Presence) -> Unit) {
                     Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
                         .background(if (chosen) colors.primary else colors.surfaceVariant)
                         .testTag("profile-presence-${mode.name.lowercase()}")
-                        .selectable(chosen, role = Role.RadioButton, onClick = { if (!chosen) select(mode) })
+                        .selectable(chosen, role = Role.RadioButton, onClick = {
+                            if (mode == Presence.ACTIVE) confirming = true
+                            else if (!chosen) select(mode, null)
+                        })
                         .heightIn(min = 48.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -210,10 +225,10 @@ private fun AvailabilityPicker(selected: Presence, select: (Presence) -> Unit) {
                 }
             }
         }
-        Text(
-            stringResource(R.string.ws_availability_hint),
-            color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
-        )
+    }
+    if (confirming) ActiveDialog(until, dismiss = { confirming = false }) { minutes ->
+        confirming = false
+        select(Presence.ACTIVE, minutes)
     }
 }
 
@@ -317,9 +332,9 @@ private fun ProfileMenu(
             }
             state.presenceMode?.let { mode ->
                 HorizontalDivider(Modifier.padding(horizontal = 12.dp))
-                AvailabilityPicker(mode) {
+                AvailabilityPicker(mode, state.activeUntil) { choice, minutes ->
                     actions.userInteraction()
-                    actions.setPresence(it)
+                    actions.setPresence(choice, minutes)
                 }
             }
             HorizontalDivider(Modifier.padding(horizontal = 12.dp))
@@ -670,13 +685,7 @@ internal fun Preferences(
             LanguagePicker()
             Surface(shape = RoundedCornerShape(20.dp)) {
                 Column {
-                    Setting(
-                        stringResource(R.string.ws_background_alerts),
-                        stringResource(R.string.ws_background_hint),
-                        state.alerts, "alerts", actions::alerts,
-                    )
-                    if (state.alerts) CloudPushSettings(state, actions)
-                    RealTimeSettings(state, actions)
+                    NotificationSettings(state, actions)
                 }
             }
         }

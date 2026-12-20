@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="active_title">¿Mantener el modo Activo?</string>
+    <string name="active_warning">El modo Activo se mantendrá indefinidamente hasta que cambies tu disponibilidad o establezcas un límite de tiempo.</string>
+    <string name="active_return_after">Volver al modo Auto después de</string>
+    <string name="active_confirm">Mantener activo</string>
+    <string name="active_auto_at">Auto a las %1$s</string>
+    <string name="active_until">Activo hasta las %1$s</string>
+</resources>

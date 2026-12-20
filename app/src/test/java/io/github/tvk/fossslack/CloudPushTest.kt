@@ -70,6 +70,80 @@ class CloudPushTest {
         }
     }
 
+    @Test fun privateTestWaitsTenSecondsAndOnlyTheFreshMatchingPushProducesOneNotification() = runTest {
+        val f = Fixture(this)
+        assertNull(f.push.reserveTest())
+        f.start()
+        f.receive("probe")
+        runCurrent()
+        val registration = f.saved
+        val ticket = requireNotNull(f.push.reserveTest())
+        assertNull(f.push.reserveTest())
+        val updates = mutableListOf<DeliveryTest>()
+        var notifications = 0
+        f.expected = null
+        launch { f.push.testDelivery(ticket, { updates += it }) { notifications++; true } }
+        advanceTimeBy(9_999)
+        assertEquals(1, f.methods.count { it == "push.test" })
+        assertEquals(DeliveryTest.COUNTDOWN, updates.single())
+        advanceTimeBy(1)
+        runCurrent()
+        assertTrue(f.receive())
+        assertEquals(DeliveryTest.WAITING, updates.last())
+        val nonce = f.calls.last().second.getValue("message")
+        assertNotEquals(f.calls[1].second.getValue("message"), nonce)
+        f.receive("stale-id")
+        f.push.receive(SLACK_SENDER, "T1", null, f.now, true, "wrong")
+        f.push.receive(SLACK_SENDER, "T2", null, f.now, true, nonce)
+        runCurrent()
+        assertEquals(0, notifications)
+        repeat(2) { assertFalse(f.push.receive(SLACK_SENDER, "T1", null, f.now, true, nonce)) }
+        runCurrent()
+        assertEquals(1, notifications)
+        assertEquals(DeliveryTest.RECEIVED, updates.last())
+        assertSame(registration, f.saved)
+        assertEquals(PushState.VERIFIED, f.push.state)
+        assertEquals(listOf("push.add", "push.test", "push.ack", "push.test"), f.methods)
+    }
+
+    @Test fun interruptedServiceReleasesTicketAndReportsFailure() = runTest {
+        val f = Fixture(this)
+        f.start()
+        f.receive("probe")
+        runCurrent()
+        var result = DeliveryTest.IDLE
+        val ticket = requireNotNull(f.push.reserveTest())
+        val service = launch { f.push.testDelivery(ticket, { result = it }) { false } }
+        runCurrent()
+        assertEquals(DeliveryTest.COUNTDOWN, result)
+        service.cancel()
+        runCurrent()
+        assertEquals(DeliveryTest.FAILED, result)
+        assertNotNull(f.push.reserveTest())
+    }
+
+    @Test fun noReceiptNeverShowsASuccessAndAnAccountSwitchCancelsTheTimer() = runTest {
+        val f = Fixture(this)
+        f.start()
+        f.receive("probe")
+        runCurrent()
+        var result = DeliveryTest.IDLE
+        fun begin() {
+            val ticket = requireNotNull(f.push.reserveTest())
+            launch { f.push.testDelivery(ticket, { result = it }) { fail("Unexpected notification"); true } }
+            runCurrent()
+        }
+        begin()
+        advanceTimeBy(30_001)
+        assertEquals(DeliveryTest.TIMEOUT, result)
+        assertEquals(PushState.VERIFIED, f.push.state)
+        begin()
+        f.push.disable()
+        advanceTimeBy(31_000)
+        assertEquals(2, f.methods.count { it == "push.test" })
+        assertEquals(PushState.OFF, f.push.state)
+    }
+
     @Test fun onlyAnAcknowledgedMatchingPushCanReplacePolling() = runTest {
         val f = Fixture(this)
         val ack = CompletableDeferred<Unit>()
@@ -120,7 +194,8 @@ class CloudPushTest {
         f.beforeResponse = {
             if (it == "push.test") {
                 f.receive("bad id")
-                f.receive("early")
+                f.receive("unrelated")
+                f.push.receive(SLACK_SENDER, "T1", "early", f.now, true, f.calls.last().second.getValue("message"))
                 test.await()
             }
         }

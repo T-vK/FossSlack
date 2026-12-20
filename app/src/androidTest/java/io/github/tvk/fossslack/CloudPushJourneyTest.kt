@@ -109,6 +109,23 @@ class CloudPushJourneyTest {
                 assertEquals(TEST, rpc.ack)
                 assertFalse(state.needsService)
                 assertTrue(jobs().any { it.isPeriodic })
+                rpc.requested = false
+                rpc.ack = null
+                val started = SystemClock.elapsedRealtime()
+                scenario.onActivity { it.testPush() }
+                scenario.moveToState(Lifecycle.State.CREATED)
+                await("private test") { rpc.requested && state.deliveryTest == DeliveryTest.WAITING }
+                assertTrue(SystemClock.elapsedRealtime() - started >= 9900)
+                receive(test = "other-request")
+                assertNull(manager.activeNotifications.firstOrNull { it.id == TEST_ALERT_ID })
+                receive(test = TEST)
+                await("a visible FCM confirmation") {
+                    state.deliveryTest == DeliveryTest.RECEIVED && manager.activeNotifications.any { it.id == TEST_ALERT_ID }
+                }
+                assertEquals(TEST, rpc.ack)
+                assertFalse(listener())
+                assertEquals(PushState.VERIFIED, state.push)
+                manager.cancel(TEST_ALERT_ID)
                 // Isolate the wake path from periodic recovery and foreground polling.
                 scenario.moveToState(Lifecycle.State.CREATED)
                 instrumentation.runOnMainSync { app.pushJobs.recovery(false) }
@@ -141,6 +158,8 @@ class CloudPushJourneyTest {
                 app.cloud = null
                 app.pushJobs.recovery(false)
                 app.stopService(Intent(app, AlertService::class.java))
+                app.stopService(Intent(app, PushTestService::class.java))
+                manager.cancel(TEST_ALERT_ID)
                 app.controller.restore(null)
                 manager.cancel(DM, ALERT_ID)
                 scope.cancel()

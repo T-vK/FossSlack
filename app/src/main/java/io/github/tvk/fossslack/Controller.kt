@@ -26,7 +26,7 @@ internal class Controller(
     private val createAlerts: (() -> Alerts)? = null,
     private val schedule: StatusSchedule? = null,
     private val rememberRealTime: (Boolean) -> Unit = {},
-    private val rememberActive: (Boolean) -> Unit = {},
+    private val rememberActive: (Boolean, Long?) -> Unit = { _, _ -> },
     private val isFavorite: (Account, String) -> Boolean = { _, _ -> false },
     private val rememberFavorite: (Account, String, Boolean) -> Unit = { _, _, _ -> },
     private val loadFavoriteOrder: (Account, Set<String>) -> List<String> = { _, _ -> emptyList() },
@@ -44,6 +44,7 @@ internal class Controller(
     private var polling: Job? = null
     private var presenceJob: Job? = null
     private var presenceWrite: Job? = null
+    private var activeExpiry: Job? = null
     private var conversation: Job? = null
     private var tracker: Alerts? = null
     // The socket may win the race with a fresh account's mute settings.
@@ -71,14 +72,21 @@ internal class Controller(
     private val knownFavorites = mutableSetOf<String>()
     private val needSocket get() = visible || (running && screen.liveInBackground)
 
-    fun restore(client: Slack?, alerts: Boolean = false, realTime: Boolean = false, keepActive: Boolean = false, push: PushState = PushState.OFF) {
+    fun restore(
+        client: Slack?, alerts: Boolean = false, realTime: Boolean = false, keepActive: Boolean = false,
+        push: PushState = PushState.OFF, activeUntil: Long? = null,
+    ) {
         if (screen.account != null) notificationRoom = null
         reset()
         slack = client
         mutable.value = Screen(checkingLogin = client != null, alerts = alerts && client != null)
         if (client == null) return
-        mutable.update { it.copy(scheduled = schedule?.read(), realTime = alerts && realTime && !push.enabled, keepActive = keepActive,
-            push = if (alerts) push else PushState.OFF) }
+        // Never start a stale Active socket on a cold start, reboot or package upgrade.
+        val active = keepActive && (activeUntil == null || activeUntil > clock())
+        if (!active && keepActive) rememberActive(false, null)
+        mutable.update { it.copy(scheduled = schedule?.read(), realTime = alerts && realTime && !push.enabled,
+            keepActive = active, activeUntil = activeUntil.takeIf { active }, push = if (alerts) push else PushState.OFF) }
+        scheduleAuto()
         previews = ChatPreviews(
             CoroutineScope(scope.coroutineContext + jobs), client, clock, { pauseUntil },
             error = { problem(it, automatic = true) }, update = ::previewReady,
@@ -95,6 +103,7 @@ internal class Controller(
         polling = null
         presenceJob = null
         presenceWrite = null
+        activeExpiry = null
         slack = null
         tracker = null
         pendingAlerts.clear()
@@ -145,6 +154,7 @@ internal class Controller(
     }
 
     fun foreground(value: Boolean) {
+        if (value) expireActiveIfDue()
         if (visible == value) return
         visible = value
         watchScheduledStatus()
@@ -305,6 +315,7 @@ internal class Controller(
     }
 
     fun serviceRunning(enabled: Boolean) {
+        if (enabled) expireActiveIfDue()
         running = enabled
         monitor()
     }
@@ -327,10 +338,14 @@ internal class Controller(
         slack?.let(::syncSocket)
     }
 
+    fun deliveryTest(value: DeliveryTest) {
+        if (screen.alerts && screen.push == PushState.VERIFIED) mutable.update { it.copy(deliveryTest = value) }
+    }
+
     fun pushState(value: PushState) {
         if (!screen.alerts || screen.push == value) return
         if (value == PushState.VERIFIED) realTime(false)
-        mutable.update { it.copy(push = value) }
+        mutable.update { it.copy(push = value, deliveryTest = DeliveryTest.IDLE) }
         monitor()
     }
 
@@ -364,7 +379,7 @@ internal class Controller(
         realTime(false)
         tracker = null
         rememberAlerts(false)
-        mutable.update { it.copy(alerts = false, push = PushState.OFF) }
+        mutable.update { it.copy(alerts = false, push = PushState.OFF, deliveryTest = DeliveryTest.IDLE) }
         monitor()
     }
 
@@ -378,11 +393,33 @@ internal class Controller(
         setActiveMode(false)
     }
 
-    private fun setActiveMode(enabled: Boolean) {
-        if (screen.keepActive == enabled) return
-        rememberActive(enabled)
-        mutable.update { it.copy(keepActive = enabled) }
+    private fun setActiveMode(enabled: Boolean, until: Long? = null) {
+        if (screen.keepActive == enabled && screen.activeUntil == until) return
+        rememberActive(enabled, until)
+        mutable.update { it.copy(keepActive = enabled, activeUntil = until) }
+        scheduleAuto()
         slack?.let(::syncSocket)
+    }
+
+    private fun expireActiveIfDue() {
+        // Slack already uses Auto during Active. Just stop the local activity signals.
+        // Sending another presence write here could override a newer manual Away.
+        if (screen.activeUntil?.let { it <= clock() } == true) setActiveMode(false)
+    }
+
+    private fun scheduleAuto() {
+        activeExpiry?.cancel()
+        val deadline = screen.activeUntil ?: return
+        activeExpiry = scope.launch(jobs) {
+            // Recheck the wall clock periodically in case the device time changes.
+            while (true) {
+                val remaining = deadline - clock()
+                if (remaining <= 0) break
+                delay(minOf(remaining, 60_000L))
+            }
+            activeExpiry = null
+            expireActiveIfDue()
+        }
     }
 
     private fun respectManualAway(mode: Presence) {
@@ -658,6 +695,7 @@ internal class Controller(
         liveReload?.cancel()
         mutable.update {
             it.copy(room = room, thread = parent, messages = messages, draft = drafts[key].orEmpty(),
+                pendingCommand = null, commandReceipt = null,
                 sending = key in sending, loading = true, error = null)
         }
         conversation = scope.launch(jobs) {
@@ -754,7 +792,8 @@ internal class Controller(
         liveReload?.cancel()
         roomHistory = emptyList()
         mutable.update {
-            it.copy(room = null, thread = null, messages = emptyList(), loading = false, draft = "", sending = false)
+            it.copy(room = null, thread = null, messages = emptyList(), loading = false, draft = "", sending = false,
+                pendingCommand = null, commandReceipt = null)
         }
         monitor()
     }
@@ -763,28 +802,62 @@ internal class Controller(
         val key = target ?: return
         if (key in sending) return
         drafts[key] = text
-        mutable.update { it.copy(draft = text) }
+        mutable.update { it.copy(draft = text, pendingCommand = null, commandReceipt = null) }
     }
 
     fun send() {
+        val room = screen.room ?: return
+        if (screen.sending || screen.pendingCommand != null) return
+        if (screen.draft.startsCommand()) {
+            val account = screen.account ?: return
+            try {
+                val command = parseCommand(screen.draft, room, screen.thread?.id, account, screen.inbox)
+                mutable.update { it.copy(pendingCommand = command, commandReceipt = null, error = null) }
+            } catch (e: SlackError) {
+                error(commandError(e.code))
+            }
+            return
+        }
+        dispatch(null)
+    }
+
+    fun dismissCommand() {
+        mutable.update { it.copy(pendingCommand = null, commandReceipt = null) }
+    }
+
+    fun confirmCommand(command: SlashCommand) {
+        if (screen.pendingCommand !== command || target != Target(command.roomId, command.threadTs)) return
+        dispatch(command)
+    }
+
+    private fun dispatch(command: SlashCommand?) {
         val client = slack ?: return
         val key = target ?: return
         val text = screen.draft
         if (text.isBlank() || !sending.add(key)) return
-        mutable.update { it.copy(sending = true, error = null) }
+        mutable.update { it.copy(sending = true, error = null, pendingCommand = null, commandReceipt = null) }
         scope.launch(jobs) {
             try {
-                client.send(key.roomId, text, key.threadTs)
+                val receipt = if (command != null) client.command(command) else {
+                    client.send(key.roomId, text, key.threadTs)
+                    null
+                }
                 currentCoroutineContext().ensureActive()
                 drafts.remove(key)
                 if (target == key) {
-                    mutable.update { it.copy(draft = "") }
-                    loadConversation(client, key)
+                    mutable.update { it.copy(draft = "", commandReceipt = receipt) }
+                    if (receipt == null) loadConversation(client, key)
                 } else if (key.threadTs != null && target == Target(key.roomId)) {
                     refreshVisibleConversation()
                 }
             } catch (e: SlackError) {
-                problem(e, source = key)
+                if (command == null || e.code in setOf("invalid_auth", "account_inactive", "token_revoked",
+                        "token_expired", "not_authed", "wrong_workspace", "ratelimited")) {
+                    problem(e, source = key)
+                } else {
+                    currentCoroutineContext().ensureActive()
+                    if (target == key) error(commandError(e.code))
+                }
             } finally {
                 if (slack === client) {
                     sending.remove(key)
@@ -921,7 +994,8 @@ internal class Controller(
         false
     }
 
-    fun setPresence(value: Presence, startActive: () -> Unit = {}) {
+    fun setPresence(value: Presence, activeMinutes: Int? = null, startActive: () -> Unit = {}) {
+        require(activeMinutes == null || (value == Presence.ACTIVE && activeMinutes > 0))
         val client = slack ?: return
         presenceWrite?.cancel()
         if (value != Presence.ACTIVE) setActiveMode(false)
@@ -932,7 +1006,7 @@ internal class Controller(
                 client.presence(if (value == Presence.ACTIVE) Presence.AUTO else value)
                 currentCoroutineContext().ensureActive()
                 if (value == Presence.ACTIVE) {
-                    setActiveMode(true)
+                    setActiveMode(true, activeMinutes?.let { clock() + it * 60_000L })
                     startActive()
                 }
                 // The original tap may have reached Slack while manual Away was still set.

@@ -172,6 +172,7 @@ class ControllerTest {
         val savedPrefs = mutableMapOf<Pair<String, String>, RoomPreference>()
         var liveSetting = false
         var activeSetting = false
+        var savedDeadline: Long? = null
         var clears = 0
         val app = Controller(
             scope = scope.backgroundScope,
@@ -180,7 +181,7 @@ class ControllerTest {
             rememberAlerts = alertPrefs::add,
             clearAlert = dismissed::add,
             rememberRealTime = { liveSetting = it },
-            rememberActive = { activeSetting = it },
+            rememberActive = { enabled, until -> activeSetting = enabled; savedDeadline = until },
             isFavorite = { a, id -> a.userId to id in saved },
             rememberFavorite = { a, id, add -> if (add) saved.add(a.userId to id) else saved.remove(a.userId to id) },
             loadFavoriteOrder = { a, ids -> savedOrder[a.userId].orEmpty().filter { it in ids } },
@@ -868,6 +869,109 @@ class ControllerTest {
         assertEquals(Presence.AWAY, f.screen.inbox!!.presence)
         assertFalse(f.screen.keepActive)
         assertTrue(f.screen.alerts)
+    }
+
+    @Test fun listenerFailureStopsActiveButKeepsVerifiedPush() = runTest {
+        val f = Fixture(this)
+        f.start(alerts = true)
+        f.app.pushState(PushState.VERIFIED)
+        f.app.setPresence(Presence.ACTIVE, activeMinutes = 1)
+        runCurrent()
+        assertTrue(f.screen.keepActive)
+        f.app.stopListenerModes()
+        assertFalse(f.screen.keepActive || f.screen.needsService || f.activeSetting)
+        assertNull(f.savedDeadline)
+        assertEquals(PushState.VERIFIED, f.screen.push)
+        assertTrue(f.screen.alerts)
+        f.app.pushState(PushState.OFF)
+        assertTrue(f.screen.backgroundPolling)
+        f.app.stopListenerModes()
+        assertFalse(f.screen.alerts || f.screen.needsService)
+    }
+
+    @Test fun timedActiveExpiresInBackgroundWithoutChangingPushOrRewritingPresence() = runTest {
+        val f = Fixture(this)
+        val socket = FakePresence()
+        f.slack.connection = socket
+        f.start(alerts = true)
+        f.app.pushState(PushState.VERIFIED)
+        f.app.setPresence(Presence.ACTIVE, activeMinutes = 1)
+        runCurrent()
+        f.app.serviceRunning(true)
+        f.app.foreground(false)
+        tick(59_999)
+        assertTrue(f.screen.keepActive && socket.activeEnabled && f.screen.needsService)
+        assertEquals(160_000L, f.screen.activeUntil)
+        assertEquals(f.screen.activeUntil, f.savedDeadline)
+        tick(1)
+        assertFalse(f.screen.keepActive || socket.activeEnabled || f.screen.needsService || f.activeSetting)
+        assertNull(f.screen.activeUntil)
+        assertNull(f.savedDeadline)
+        assertEquals(PushState.VERIFIED, f.screen.push)
+        assertTrue(f.screen.alerts)
+        assertEquals(listOf(Presence.AUTO), f.slack.modes)
+    }
+
+    @Test fun activeRestoresOnlyRemainingTimeAndRejectsElapsedDeadlineBeforeOpeningASocket() = runTest {
+        val f = Fixture(this)
+        val socket = FakePresence()
+        f.slack.connection = socket
+        f.activeSetting = true
+        f.savedDeadline = 99_999L
+        f.app.restore(f.slack, keepActive = true, activeUntil = f.savedDeadline)
+        assertFalse(f.screen.needsService || f.activeSetting)
+        assertNull(f.savedDeadline)
+        f.app.serviceRunning(true)
+        runCurrent()
+        assertTrue(socket.hellos.isEmpty())
+
+        f.app.restore(f.slack, alerts = true, realTime = true, keepActive = true, activeUntil = 172_000L)
+        tick(71_999)
+        assertTrue(socket.activeEnabled)
+        tick(1)
+        assertFalse(socket.activeEnabled || f.screen.keepActive)
+        assertTrue(f.screen.needsService && f.screen.liveInBackground && f.screen.realTime)
+        assertTrue(f.slack.modes.isEmpty())
+    }
+
+    @Test fun changingTimerAndSwitchingAccountsCancelThePreviousDeadline() = runTest {
+        val f = Fixture(this)
+        f.start()
+        f.app.setPresence(Presence.ACTIVE, activeMinutes = 1)
+        tick(30_000)
+        f.app.setPresence(Presence.ACTIVE, activeMinutes = 2)
+        tick(30_000)
+        assertTrue(f.screen.keepActive)
+        assertEquals(250_000L, f.savedDeadline)
+        f.app.setPresence(Presence.ACTIVE)
+        tick(90_000)
+        assertTrue(f.screen.keepActive)
+        assertNull(f.savedDeadline)
+        f.app.setPresence(Presence.ACTIVE, activeMinutes = 1)
+        runCurrent()
+        f.app.restore(FakeSlack("U2"), keepActive = true)
+        tick(60_000)
+        assertEquals("U2", f.screen.account?.userId)
+        assertTrue(f.screen.keepActive)
+        assertNull(f.screen.activeUntil)
+    }
+
+    @Test fun manualAwayAndNotificationActionCancelTimedActive() = runTest {
+        val f = Fixture(this)
+        f.start()
+        f.app.setPresence(Presence.ACTIVE, activeMinutes = 1)
+        runCurrent()
+        f.app.stopActive()
+        assertNull(f.savedDeadline)
+        assertFalse(f.activeSetting)
+        f.app.setPresence(Presence.ACTIVE, activeMinutes = 1)
+        runCurrent()
+        f.app.setPresence(Presence.AWAY)
+        tick(60_001)
+        assertFalse(f.screen.keepActive)
+        assertNull(f.savedDeadline)
+        assertEquals(Presence.AWAY, f.screen.inbox?.presence)
+        assertEquals(listOf(Presence.AUTO, Presence.AUTO, Presence.AWAY), f.slack.modes)
     }
 
     @Test fun connectedActiveModeRechecksAutomaticAwayInTheBackgroundUntilConfirmed() = runTest {

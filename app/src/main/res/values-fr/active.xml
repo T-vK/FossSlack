@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="active_title">Rester en mode « Actif » ?</string>
+    <string name="active_warning">Le mode « Actif » reste activé indéfiniment, sauf si vous fixez une durée ou modifiez votre disponibilité.</string>
+    <string name="active_return_after">Revenir en mode « Auto » après</string>
+    <string name="active_confirm">Rester actif</string>
+    <string name="active_auto_at">Auto à %1$s</string>
+    <string name="active_until">Actif jusqu’à %1$s</string>
+</resources>

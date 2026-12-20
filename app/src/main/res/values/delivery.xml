@@ -1,0 +1,14 @@
+<resources>
+    <string name="delivery_method">Delivery method</string>
+    <string name="delivery_checks">Periodic checks</string>
+    <string name="delivery_checks_hint">Checks Slack at intervals without Google services. Messages may be delayed.</string>
+    <string name="delivery_test">Test FCM in 10 seconds</string>
+    <string name="delivery_countdown">Lock your phone now. The test is private.</string>
+    <string name="delivery_testing">Testing FCM delivery…</string>
+    <string name="delivery_wait">Waiting for Slack’s push…</string>
+    <string name="delivery_received">FCM test received</string>
+    <string name="delivery_body">Slack delivered a private test push to this phone.</string>
+    <string name="delivery_failed">Couldn’t complete the test with Slack. Check your connection and retry.</string>
+    <string name="delivery_timeout">No matching push arrived. Check Play services or microG, or choose another delivery method.</string>
+    <string name="delivery_blocked">Check Android notification permissions and Play services or microG.</string>
+</resources>

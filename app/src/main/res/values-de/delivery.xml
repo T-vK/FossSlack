@@ -1,0 +1,14 @@
+<resources>
+    <string name="delivery_method">Zustellmethode</string>
+    <string name="delivery_checks">Regelmäßige Abfragen</string>
+    <string name="delivery_checks_hint">Fragt Slack regelmäßig ohne Google-Dienste ab. Nachrichten können sich verzögern.</string>
+    <string name="delivery_test">FCM in 10 Sekunden testen</string>
+    <string name="delivery_countdown">Sperre jetzt dein Handy. Der Test ist privat.</string>
+    <string name="delivery_testing">FCM-Zustellung wird getestet…</string>
+    <string name="delivery_wait">Warte auf die Push-Nachricht von Slack…</string>
+    <string name="delivery_received">FCM-Test empfangen</string>
+    <string name="delivery_body">Slack hat eine private Testnachricht an dieses Handy gesendet.</string>
+    <string name="delivery_failed">Test mit Slack fehlgeschlagen. Prüfe deine Verbindung und versuche es erneut.</string>
+    <string name="delivery_timeout">Keine passende Push-Nachricht empfangen. Prüfe Play-Dienste oder microG oder wähle eine andere Zustellmethode.</string>
+    <string name="delivery_blocked">Prüfe die Benachrichtigungsrechte und Play-Dienste oder microG.</string>
+</resources>

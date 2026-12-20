@@ -1,0 +1,14 @@
+<resources>
+    <string name="delivery_method">Método de entrega</string>
+    <string name="delivery_checks">Comprobaciones periódicas</string>
+    <string name="delivery_checks_hint">Consulta Slack sin servicios de Google. Los mensajes pueden tardar en llegar.</string>
+    <string name="delivery_test">Probar FCM en 10 segundos</string>
+    <string name="delivery_countdown">Bloquea el teléfono ahora. La prueba es privada.</string>
+    <string name="delivery_testing">Probando entrega por FCM…</string>
+    <string name="delivery_wait">Esperando la notificación de Slack…</string>
+    <string name="delivery_received">Prueba de FCM recibida</string>
+    <string name="delivery_body">Slack entregó una notificación de prueba privada en este teléfono.</string>
+    <string name="delivery_failed">Falló la prueba con Slack. Comprueba la conexión y vuelve a intentarlo.</string>
+    <string name="delivery_timeout">No llegó la notificación esperada. Comprueba los servicios de Play o microG o cambia el método de entrega.</string>
+    <string name="delivery_blocked">Comprueba los permisos de notificación y los servicios de Play o microG.</string>
+</resources>

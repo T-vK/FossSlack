@@ -27,8 +27,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 
-private const val SERVICE_CHANNEL = "listener"
-private const val ALERT_CHANNEL = "messages"
+internal const val SERVICE_CHANNEL = "listener"
+internal const val ALERT_CHANNEL = "messages"
 internal const val SERVICE_ID = 1
 internal const val ALERT_ID = 2
 internal const val CONNECTION_ALERT_ID = 3
@@ -45,6 +45,11 @@ internal fun Context.canShowListener(): Boolean {
     val manager = getSystemService(NotificationManager::class.java) ?: return false
     return manager.areNotificationsEnabled() &&
         manager.getNotificationChannel(SERVICE_CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
+}
+
+/** A missing listener notification prevents Active and polling. Verified FCM needs neither. */
+internal fun Controller.stopListenerModes() {
+    if (state.value.push == PushState.VERIFIED) stopActive() else stopBackground()
 }
 
 /** Share one ongoing notification for Active mode and optional message alerts. */
@@ -165,7 +170,7 @@ class AlertService : Service() {
     }
 }
 
-private fun openApp(context: Context, room: String? = null, thread: String? = null): PendingIntent {
+internal fun openApp(context: Context, room: String? = null, thread: String? = null): PendingIntent {
     val open = Intent(context, MainActivity::class.java).apply {
         flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
         if (room != null) {
@@ -178,8 +183,13 @@ private fun openApp(context: Context, room: String? = null, thread: String? = nu
     return PendingIntent.getActivity(context, 0, open, FLAGS)
 }
 
-private data class ListenerState(val alerts: Boolean, val live: Boolean, val active: Boolean, val connected: Boolean)
-private fun Screen.listenerState() = ListenerState(alerts, realTime, keepActive, liveInBackground && connected)
+private data class ListenerState(
+    val alerts: Boolean, val live: Boolean, val active: Boolean, val connected: Boolean, val activeUntil: Long?,
+    val cloud: Boolean,
+)
+private fun Screen.listenerState() = ListenerState(
+    alerts, realTime, keepActive, liveInBackground && connected, activeUntil, push == PushState.VERIFIED,
+)
 
 /** Rename existing channels without creating unused ones or changing their settings. */
 internal fun Context.refreshAlertLanguage() {
@@ -222,6 +232,7 @@ internal fun listenerNotification(context: Context, state: Screen = Screen(alert
         state.keepActive || (state.realTime && state.connected) -> {
             val link = strings.getString(if (state.connected) R.string.chat_connected else R.string.chat_reconnecting)
             when {
+                state.alerts && state.push == PushState.VERIFIED -> strings.getString(R.string.chat_fcm_alerts, link)
                 state.realTime -> strings.getString(R.string.chat_realtime_alerts, link)
                 state.alerts -> strings.getString(R.string.chat_background_alerts, link)
                 else -> link
@@ -230,10 +241,15 @@ internal fun listenerNotification(context: Context, state: Screen = Screen(alert
         state.realTime -> strings.getString(R.string.chat_checking_missed)
         else -> strings.getString(R.string.chat_checking_messages)
     }
+    val title = when {
+        !state.keepActive -> strings.getString(R.string.chat_alerts_on)
+        state.activeUntil != null -> strings.getString(R.string.active_until, activeTime(context.localized(), state.activeUntil))
+        else -> strings.getString(R.string.chat_active_on)
+    }
     return Notification.Builder(context, SERVICE_CHANNEL)
         .setSmallIcon(R.drawable.ic_alert)
         .setCategory(Notification.CATEGORY_SERVICE)
-        .setContentTitle(strings.getString(if (state.keepActive) R.string.chat_active_on else R.string.chat_alerts_on))
+        .setContentTitle(title)
         .setContentText(message)
         .setStyle(Notification.BigTextStyle().bigText(message))
         .setContentIntent(openApp(context))
@@ -328,7 +344,7 @@ class RestoreAlerts : BroadcastReceiver() {
         val state = (context.applicationContext as FossSlackApp).controller.state.value
         if (!state.liveInBackground) return
         if (!context.canShowListener()) {
-            (context.applicationContext as FossSlackApp).controller.stopBackground()
+            (context.applicationContext as FossSlackApp).controller.stopListenerModes()
             return
         }
         try {

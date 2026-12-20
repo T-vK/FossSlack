@@ -67,11 +67,15 @@ FossSlack connects directly to Slack. Workspaces that require an external identi
 - Tap your picture to see your workspace and full status. Tap the status row to edit or clear it. A workspace suggestion fills in the emoji, text and clear time. You can edit all three. If there are no usable workspace suggestions, FossSlack offers four presets in your app language.
 - **Later** schedules one upcoming status on this device. **End of day** clears it at midnight after the chosen start, in your local time zone. Android may delay the start when asleep or offline. Slack clears the published status at its expiration time. FossSlack skips a delayed status if it has already expired.
 
+## Slash commands
+
+Start a draft with a slash, for example `/remind me to check the build in 5 minutes`. Tap Send, review the destination and choose **Run command**. For channel reminders, use the actual channel and select a unique name, handle or `@me`. A channel reminder will be visible to its members. Commands go to Slack separately from ordinary messages. A failure keeps the draft for review. Check Slack before retrying an uncertain result. Command availability and interactive responses depend on the workspace and account.
+
 ## Archive
 
 **Archive** appears above your first Home chat when you have muted or mentions-only conversations. The number beside it counts chats. Tap the row to browse or search them by name. Archive keeps the latest messages first.
 
-| Chat setting | Home and Unread | Archive | Background alerts when enabled |
+| Chat setting | Home and Unread | Archive | Message notifications when enabled |
 | --- | --- | --- | --- |
 | All activity | Every new message updates Home. Unread shows all unread chats. | Hidden | DMs and mentions |
 | Mentions only (channels) | Only mentions move the channel up or count toward Unread. The preview still shows the latest message. | Visible | Mentions |
@@ -87,19 +91,19 @@ Tap your avatar to choose an availability mode in your profile. The selected mod
 
 - **Auto** is the default. FossSlack reports foreground input and checks every 45 seconds that the unlocked phone still has the app in focus while you read. Pull down to refresh availability and messages.
 - **Away** sets Slack’s manual override. Switching to Auto or Active clears it.
-- **Active** asks Slack to use automatic presence and sends an activity signal every 20–25 seconds, including in the background. A real input signal restarts the timer. Others may see you as available even when you’re away. The signal contains a type, ID and reason. It contains no typed text or touch coordinates. Slack controls the final result.
+- **Active** asks for confirmation. Leave the timer off to stay Active indefinitely or choose how long to stay Active before automatically returning to Auto. Tap Active again to adjust the timer. FossSlack asks Slack to use automatic presence and sends an activity signal every 20–25 seconds, including in the background. A real input signal restarts the timer. Others may see you as available even when you’re away. The signal contains a type, ID and reason. It contains no typed text or touch coordinates. Slack controls the final result.
 
 Active mode requires notifications and can significantly increase battery use. Its ongoing notification has a **Use Auto** action that leaves your message alerts unchanged. **Stop all** also turns off message alerts. Active mode does not turn on DM or mention alerts by itself. Android may let you dismiss an ongoing notification. Use the availability selector to check the current mode.
 
 ## Notifications
 
-Open **⋮ → Settings** and turn on **Background alerts**. Allow notifications when Android asks. Tap an alert to open its conversation. To turn off alerts, use the same setting or the ongoing notification’s **Stop** action.
+Open **⋮ → Settings → Message notifications** and allow Android notifications. Choose one delivery method.
 
-- **Background alerts** checks for unread DMs and mentions roughly every 15 seconds. The open app also uses live events and refreshes the current conversation about every 5 seconds.
-- **Cloud messaging (FCM)** is optional. Sign in directly with your Slack password, then enable **Background alerts → Cloud messaging (FCM)** on a phone with Google Play services or microG with device registration and cloud messaging enabled. Choose **Auto** availability for the lowest background activity. Wait for **Test notification received**. Frequent checks stop only after a real Slack push passes verification. A web session returned `not_allowed_token_type` in testing. **Real-time alerts** and regular checks work with either sign-in route.
-- With verified push, Android wakes FossSlack to fetch messages from Slack. A periodic job checks for missed messages about every 15 minutes when Android permits. Slack’s mobile notification preferences, quiet hours and desktop activity can affect which events wake the phone. Thread-only replies can be missed. [Setup, privacy and limitations](docs/ANDROID_PUSH.md).
-- **Real-time alerts** includes background checks and keeps the Slack connection open with the screen off. Incoming messages can trigger alerts immediately. The app attempts to reconnect after network changes and warns once after detecting a continuous 30-second disconnect. The warning clears on recovery. Checks catch up on top-level messages and may miss thread-only replies while offline.
-- **Allow unrestricted battery use** opens an Android prompt. Only you can approve the exemption. Real-time mode keeps the CPU awake for socket heartbeats, which can substantially increase battery use. A live connection may affect Slack’s automatic presence even without activity signals.
+- **Cloud messaging (FCM)** wakes the app to fetch messages from Slack and reduces battery use. Sign in directly with your Slack password. Enable Google Play services or microG with device registration and cloud messaging. Wait for **FCM connected**. A periodic job checks for missed top-level messages roughly every 15 minutes when Android permits.
+- **Live connection** keeps Slack connected with the screen off and warns after 30 seconds offline. It also checks for missed messages. This uses more battery. **Allow unrestricted battery use** opens the Android approval prompt.
+- **Periodic checks** looks for unread DMs and mentions roughly every 15 seconds. Live and periodic delivery work without Google services. Both show an ongoing notification.
+
+**Test your phone privately.** Under Cloud messaging, tap **Test FCM in 10 seconds**. Lock the phone. FossSlack asks Slack to send a test to this installation. A matching push produces an **FCM test received** notification. The test posts nothing to any conversation and leaves your delivery method unchanged. An error or timeout appears in Settings. Slack’s mobile notification preferences, quiet hours, desktop activity and chat mutes still affect ordinary messages. [Setup, privacy and limitations](docs/ANDROID_PUSH.md).
 
 After a reboot, unlock the phone once so FossSlack can access its encrypted session. Cloud messaging can wake a closed app. Active mode and real-time alerts attempt to restart after reboot or an app update. After force-stopping FossSlack, reopen it to restart alerts. Android restrictions, a stopped service, Slack rate limits and connection loss can delay or prevent delivery, including the disconnect warning. The warning checks the Slack connection, not end-to-end notification delivery.
 

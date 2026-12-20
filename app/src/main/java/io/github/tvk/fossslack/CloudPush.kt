@@ -39,7 +39,9 @@ internal class CloudPush(
         private set
     private var current: PushRegistration? = null
     private var attempt: Job? = null
-    private class Receipt(val id: String?)
+    private var ticket: String? = null
+    private var manual: Job? = null
+    private class Receipt(val id: String?, val echo: Boolean)
     private var tests: Channel<Receipt>? = null
     private var challenge: UUID? = null
     private var requestedAt = 0L
@@ -101,23 +103,7 @@ internal class CloudPush(
                 failure = PushState.SLACK_REJECTED
                 api.add(token, pending.deviceId, workProfile())
                 currentCoroutineContext().ensureActive()
-                val nonce = UUID.randomUUID()
-                challenge = nonce
-                val inbox = Channel<Receipt>(capacity = 8)
-                tests = inbox
-                requestedAt = clock()
-                val expected = api.test(token, nonce)
-                failure = PushState.TIMEOUT
-                val id = withTimeout(20_000) {
-                    var value = inbox.receive()
-                    while (expected != null && value.id != expected) value = inbox.receive()
-                    value.id
-                }
-                tests = null
-                challenge = null
-                failure = PushState.SLACK_REJECTED
-                if (id != null) api.acknowledge(id)
-                currentCoroutineContext().ensureActive()
+                verifyDelivery(token)
                 failure = PushState.FAILED
                 val verified = PushRegistration(token, pending.deviceId, clock())
                 schedule(true)
@@ -132,6 +118,7 @@ internal class CloudPush(
             val transient = e is SlackError && (e.code in setOf("offline", "ratelimited", "invalid_response") ||
                 e.code.startsWith("http_5"))
             publish(when {
+                e is TimeoutCancellationException -> PushState.TIMEOUT
                 e is SlackError && e.code == "not_allowed_token_type" -> PushState.SESSION_UNSUPPORTED
                 transient -> PushState.FAILED
                 else -> failure
@@ -139,10 +126,93 @@ internal class CloudPush(
         }
     }
 
+    /** The receiver may race the HTTP response. Require the exact challenge or the issued test ID. */
+    private suspend fun verifyDelivery(token: String) {
+        val nonce = UUID.randomUUID()
+        val inbox = Channel<Receipt>(capacity = 8)
+        challenge = nonce
+        tests = inbox
+        requestedAt = clock()
+        try {
+            val expected = api.test(token, nonce)
+            val receipt = withTimeout(20_000) {
+                var value = inbox.receive()
+                while (if (expected != null) value.id != expected else !value.echo) {
+                    value = inbox.receive()
+                }
+                value
+            }
+            receipt.id?.let { api.acknowledge(it) }
+            currentCoroutineContext().ensureActive()
+        } finally {
+            if (tests === inbox) {
+                tests = null
+                challenge = null
+            }
+            inbox.close()
+        }
+    }
+
+    /** A ticket binds a user-initiated test to this installation and login only. */
+    fun reserveTest(): String? {
+        if (state != PushState.VERIFIED || current == null || ticket != null || attempt?.isActive == true) return null
+        return UUID.randomUUID().toString().also { ticket = it }
+    }
+
+    fun cancelTest(id: String) {
+        if (id != ticket) return
+        ticket = null
+        manual?.cancel()
+        manual = null
+    }
+
+    // Testing a working registration must never suspend ordinary delivery or replace the address.
+    suspend fun testDelivery(
+        id: String, update: (DeliveryTest) -> Unit, notify: () -> Boolean,
+    ) {
+        val saved = current ?: return
+        if (id != ticket || manual != null || state != PushState.VERIFIED) return
+        manual = currentCoroutineContext().job
+        try {
+            update(DeliveryTest.COUNTDOWN)
+            delay(10_000)
+            if (!available()) {
+                update(DeliveryTest.BLOCKED)
+                return
+            }
+            update(DeliveryTest.WAITING)
+            val success = withTimeoutOrNull(45_000) {
+                operations.withLock {
+                    verifyDelivery(saved.token)
+                }
+                true
+            } == true
+            currentCoroutineContext().ensureActive()
+            if (id == ticket && current === saved) {
+                update(when {
+                    !success -> DeliveryTest.TIMEOUT
+                    notify() -> DeliveryTest.RECEIVED
+                    else -> DeliveryTest.BLOCKED
+                })
+            }
+        } catch (e: Exception) {
+            if (!currentCoroutineContext().isActive) {
+                if (id == ticket) update(DeliveryTest.FAILED)
+                throw e
+            }
+            if (id == ticket) update(if (e is TimeoutCancellationException) DeliveryTest.TIMEOUT else DeliveryTest.FAILED)
+        } finally {
+            if (id == ticket) {
+                manual = null
+                ticket = null
+            }
+        }
+    }
+
     /** Invoked by the maintenance job. A changed token must pass a new delivery test. */
     suspend fun maintain() {
         val saved = current ?: return
-        if (state != PushState.VERIFIED || attempt?.isActive == true) return
+        if (state != PushState.VERIFIED || attempt?.isActive == true || ticket != null) return
         if (available() && clock() - saved.checkedAt in 0 until 86_400_000L) return
         val refresh = scope.launch { enroll() }
         attempt = refresh
@@ -156,7 +226,7 @@ internal class CloudPush(
     ): Boolean {
         if (sender != SLACK_SENDER || workspace != team) return false
         if (testId == null && !isTest) return state == PushState.VERIFIED
-        if (state != PushState.TESTING || tests == null ||
+        if ((state != PushState.TESTING && manual == null) || tests == null ||
             (sentAt != null && sentAt !in (requestedAt - 5_000)..(clock() + 60_000))
         ) return false
         // Slack can echo the requested message in a type=test delivery without
@@ -164,7 +234,7 @@ internal class CloudPush(
         if (testId != null) {
             if (!testId.matches(Regex("[A-Za-z0-9._:/+=-]{1,256}"))) return false
         } else if (message == null || message != challenge?.toString()) return false
-        tests?.trySend(Receipt(testId))
+        tests?.trySend(Receipt(testId, message != null && message == challenge?.toString()))
         return false
     }
 
@@ -177,6 +247,7 @@ internal class CloudPush(
     }
 
     private fun clearRegistration() {
+        ticket?.let(::cancelTest)
         tests = null
         challenge = null
         val saved = current

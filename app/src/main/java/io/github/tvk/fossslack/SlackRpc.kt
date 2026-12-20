@@ -24,7 +24,7 @@ internal class SlackRpc(
     private val methods = setOf(
         "auth.test", "team.prefs.get", "client.userBoot", "users.list", "users.profile.get", "users.profile.set",
         "users.conversations", "users.getPresence", "users.setPresence", "users.prefs.get",
-        "client.counts", "conversations.open", "conversations.info", "conversations.history", "conversations.replies", "conversations.mark", "emoji.list", "chat.postMessage",
+        "client.counts", "conversations.open", "conversations.info", "conversations.history", "conversations.replies", "conversations.mark", "emoji.list", "chat.postMessage", "chat.command",
         "push.add", "push.test", "push.ack", "push.remove",
     )
     override suspend fun call(method: String, args: Map<String, String>): JsonObject = withContext(Dispatchers.IO) {
@@ -45,12 +45,19 @@ internal class SlackRpc(
         val form = FormBody.Builder().apply {
             args.forEach { (key, value) -> add(key, value) }
         }.build()
+        // Even a 503 with Retry-After: 0 must never run a slash command twice.
+        val body = if (method != "chat.command") form else object : RequestBody() {
+            override fun contentType() = form.contentType()
+            override fun contentLength() = form.contentLength()
+            override fun isOneShot() = true
+            override fun writeTo(sink: okio.BufferedSink) = form.writeTo(sink)
+        }
         val request = Request.Builder()
             .url("https://slack.com/api/$method")
             .workspaceCookie(session)
             .header("Authorization", "Bearer ${session.token}")
             .header("User-Agent", SLACK_USER_AGENT)
-            .post(form).build()
+            .post(body).build()
         var status: Int? = null
         try {
             val call = client.newCall(request)

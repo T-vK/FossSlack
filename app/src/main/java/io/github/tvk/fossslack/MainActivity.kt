@@ -104,7 +104,7 @@ class FossSlackApp : Application() {
             createAlerts = { store.alertTracker() },
             schedule = schedule,
             rememberRealTime = { store.realTime = it },
-            rememberActive = { store.keepActive = it },
+            rememberActive = store::saveActive,
             isFavorite = { account, id -> store.favorite(account, id) },
             rememberFavorite = { account, id, enabled -> store.setFavorite(account, id, enabled) },
             loadFavoriteOrder = { account, ids -> store.favoriteOrder(account, ids) },
@@ -121,7 +121,7 @@ class FossSlackApp : Application() {
                 val push = if (session != null && store.alerts) {
                     cloud?.restore(store.loadPush(session)) ?: PushState.OFF
                 } else PushState.OFF
-                controller.restore(session?.let(::client), store.alerts, store.realTime, store.keepActive, push)
+                controller.restore(session?.let(::client), store.alerts, store.realTime, store.keepActive, push, store.activeUntil)
                 if (store.alerts && push != PushState.OFF && !push.enabled) runCatching { pushJobs.recovery(true) }
             },
             onFailure = {
@@ -189,6 +189,7 @@ class MainActivity : ComponentActivity(), Actions {
     private var selectedAccountId: String? = null
     private var requestLive = false
     private var requestActive = false
+    private var activeMinutes: Int? = null
     private var resumedSinceStart = false
     private val requestPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
         if (allowed) applyBackgroundRequest()
@@ -199,6 +200,7 @@ class MainActivity : ComponentActivity(), Actions {
         super.onCreate(savedInstanceState)
         requestLive = savedInstanceState?.getBoolean("requestLive") == true
         requestActive = savedInstanceState?.getBoolean("requestActive") == true
+        activeMinutes = savedInstanceState?.getInt("activeMinutes")?.takeIf { it > 0 }
         signingIn = savedInstanceState?.getBoolean("signIn") == true
         val appearance = ThemePreference(this)
         val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
@@ -250,6 +252,7 @@ class MainActivity : ComponentActivity(), Actions {
         outState.putBoolean("signIn", signingIn)
         outState.putBoolean("requestLive", requestLive)
         outState.putBoolean("requestActive", requestActive)
+        activeMinutes?.let { outState.putInt("activeMinutes", it) }
         super.onSaveInstanceState(outState)
     }
 
@@ -297,12 +300,16 @@ class MainActivity : ComponentActivity(), Actions {
     }
 
     private fun applyBackgroundRequest() {
+        if (!requestActive && !canShowMessages()) {
+            controller.error(UiError(R.string.error_messages_channel))
+            return
+        }
         if (!canShowListener()) {
             controller.error(UiError(R.string.error_channel))
             return
         }
         if (requestActive) {
-            controller.setPresence(Presence.ACTIVE, ::startListener)
+            controller.setPresence(Presence.ACTIVE, activeMinutes, ::startListener)
         } else {
             controller.enableAlerts()
             controller.realTime(requestLive)
@@ -312,15 +319,36 @@ class MainActivity : ComponentActivity(), Actions {
 
     private fun startListener() {
         if (!canShowListener()) {
-            controller.stopBackground()
+            controller.stopListenerModes()
             controller.error(UiError(R.string.error_channel))
             return
         }
         try {
             startForegroundService(Intent(this, AlertService::class.java))
         } catch (_: IllegalStateException) {
-            controller.stopBackground()
+            controller.stopListenerModes()
             controller.error(UiError(R.string.error_service))
+        }
+    }
+
+    override fun testPush() {
+        val push = app.cloud ?: return
+        if (!canShowMessages()) {
+            controller.deliveryTest(DeliveryTest.BLOCKED)
+            return
+        }
+        val ticket = push.reserveTest() ?: run {
+            if (controller.state.value.deliveryTest !in setOf(DeliveryTest.COUNTDOWN, DeliveryTest.WAITING)) {
+                controller.deliveryTest(DeliveryTest.FAILED)
+            }
+            return
+        }
+        controller.deliveryTest(DeliveryTest.COUNTDOWN)
+        try {
+            startForegroundService(Intent(this, PushTestService::class.java).putExtra("ticket", ticket))
+        } catch (_: RuntimeException) {
+            push.cancelTest(ticket)
+            controller.deliveryTest(DeliveryTest.FAILED)
         }
     }
 
@@ -328,11 +356,16 @@ class MainActivity : ComponentActivity(), Actions {
         if (!controller.state.value.alerts) return
         if (enabled) {
             if (!canShowMessages()) {
-                controller.error(UiError(R.string.error_channel))
+                controller.error(UiError(R.string.error_messages_channel))
                 return
             }
             app.cloud?.enable() ?: controller.pushState(PushState.UNAVAILABLE)
         } else {
+            // Confirm the replacement listener can start before removing a working push registration.
+            if (controller.state.value.push == PushState.VERIFIED && !canShowListener()) {
+                controller.error(UiError(R.string.error_channel))
+                return
+            }
             app.cloud?.disable()
             if (controller.state.value.needsService) startListener()
         }
@@ -392,7 +425,10 @@ class MainActivity : ComponentActivity(), Actions {
         controller.draft(text)
     }
     override fun send() = controller.send()
-    override fun setPresence(value: Presence) {
+    override fun confirmCommand(command: SlashCommand) = controller.confirmCommand(command)
+    override fun dismissCommand() = controller.dismissCommand()
+    override fun setPresence(value: Presence, activeMinutes: Int?) {
+        this.activeMinutes = activeMinutes
         if (value == Presence.ACTIVE) requestAlerts(live = false, active = true)
         else controller.setPresence(value)
     }

@@ -38,7 +38,7 @@ import java.util.Date
 private enum class Clear(val label: Int) {
     NEVER(R.string.status_never), AFTER(R.string.status_after), AT(R.string.status_at), ALL_DAY(R.string.status_all_day)
 }
-private enum class Interval(val label: Int, val seconds: Long) {
+internal enum class Interval(val label: Int, val seconds: Long) {
     MINUTES(R.string.status_minutes, 60), HOURS(R.string.status_hours, 3600), DAYS(R.string.status_days, 86400),
 }
 
@@ -287,11 +287,11 @@ private fun ScheduledCard(scheduled: ScheduledStatus, enabled: Boolean, cancel: 
 }
 
 @Composable
-private fun DurationRow(amount: String, unit: Interval, change: (String) -> Unit, select: (Interval) -> Unit) {
+internal fun DurationRow(amount: String, unit: Interval, change: (String) -> Unit, select: (Interval) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         OutlinedTextField(
-            value = amount, onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) change(it) },
+            value = amount, onValueChange = { if (it.length <= maxOf(4, amount.length) && it.all(Char::isDigit)) change(it) },
             label = { Text(stringResource(R.string.status_duration)) }, singleLine = true, modifier = Modifier.weight(1f).testTag("duration"),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         )

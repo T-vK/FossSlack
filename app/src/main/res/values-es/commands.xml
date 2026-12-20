@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="command_confirm">¿Ejecutar %1$s?</string>
+    <string name="command_post_channel">Slackbot puede publicar este recordatorio en #%1$s. Todas las personas del canal podrán ver el mensaje.</string>
+    <string name="command_effect">Slack o una aplicación conectada recibirá estos datos. Algunos comandos publican mensajes o cambian ajustes.</string>
+    <string name="command_run">Ejecutar comando</string>
+    <string name="command_received">Slack ha recibido %1$s</string>
+    <string name="command_check_slack">Slack no envió ningún texto de confirmación. Consulta el resultado o los pasos pendientes en Slack.</string>
+    <string name="command_channel">No se pudo identificar el canal. Usa el nombre exacto de un canal al que te hayas unido.</string>
+    <string name="command_user">No se pudo identificar a la persona. Usa \@me para mencionarte o un \@usuario único.</string>
+    <string name="command_syntax">Comprueba el comando. Para enviar texto que empiece por /, escríbelo entre acentos graves.</string>
+    <string name="command_remind">Incluye un recordatorio y una hora, por ejemplo /remind me Descanso in 5 minutes</string>
+    <string name="command_unavailable">Este comando no está disponible en tu sesión. Pruébalo en Slack.</string>
+    <string name="command_uncertain">Slack no confirmó la solicitud. Comprueba el resultado en Slack antes de repetir el comando.</string>
+    <string name="command_failed">Slack rechazó este comando. Comprueba el comando y sus argumentos.</string>
+</resources>

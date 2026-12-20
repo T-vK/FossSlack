@@ -5,7 +5,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 
 data class Account(val team: String, val teamId: String, val user: String, val userId: String)
-data class Contact(val id: String, val name: String)
+data class Contact(val id: String, val name: String, val handle: String = "")
 data class UiError(@StringRes val resource: Int, val code: String? = null)
 data class PreviewParts(val mine: Boolean = false, @StringRes val fallback: Int? = null)
 enum class NotifyMode { ALL, MENTIONS, MUTED }
@@ -89,12 +89,15 @@ internal interface Slack {
     /** Parent when returned by Slack, followed by replies in chronological order. */
     suspend fun replies(roomId: String, threadTs: String, after: String? = null): List<Message>
     suspend fun send(roomId: String, text: String, threadTs: String? = null)
+    suspend fun command(command: SlashCommand): CommandReceipt = throw SlackError("unknown_method")
     suspend fun mark(roomId: String, timestamp: String)
     suspend fun presence(value: Presence)
     suspend fun refreshPresence(): PresenceStatus
 }
 
 open class SlackError(val code: String, val retrySeconds: Int? = null) : Exception(code)
+
+enum class DeliveryTest { IDLE, COUNTDOWN, WAITING, RECEIVED, TIMEOUT, FAILED, BLOCKED }
 
 enum class PushState {
     OFF, TESTING, VERIFIED, UNAVAILABLE, REGISTRATION_FAILED, SLACK_REJECTED, SESSION_UNSUPPORTED, TIMEOUT, FAILED;
@@ -112,6 +115,8 @@ data class Screen(
     val alerts: Boolean = false,
     val error: UiError? = null,
     val draft: String = "",
+    val pendingCommand: SlashCommand? = null,
+    val commandReceipt: CommandReceipt? = null,
     val checkingLogin: Boolean = true,
     /** In a thread, [messages] contains only the replies to this parent. */
     val thread: Message? = null,
@@ -125,10 +130,13 @@ data class Screen(
     val favoriteOrder: List<String> = emptyList(),
     val realTime: Boolean = false,
     val push: PushState = PushState.OFF,
+    val deliveryTest: DeliveryTest = DeliveryTest.IDLE,
     val connected: Boolean = false,
     val livePresence: Boolean? = null,
     /** A local request, independent of Slack's reported availability. */
     val keepActive: Boolean = false,
+    /** Local wall-clock deadline, in milliseconds. Null for indefinite Active or when disabled. */
+    val activeUntil: Long? = null,
 )
 
 internal val Screen.backgroundPolling get() = alerts && push != PushState.VERIFIED
@@ -170,10 +178,13 @@ interface Actions {
     fun refresh()
     fun draft(text: String)
     fun send()
-    fun setPresence(value: Presence)
+    fun confirmCommand(command: SlashCommand) {}
+    fun dismissCommand() {}
+    fun setPresence(value: Presence, activeMinutes: Int? = null)
     fun alerts(enabled: Boolean)
     fun realTime(enabled: Boolean) {}
     fun cloudPush(enabled: Boolean) {}
+    fun testPush() {}
     fun toggleFavorite(room: Room) {}
     fun setNotifyMode(room: Room, mode: NotifyMode?) {}
     fun moveFavorite(roomId: String, beforeId: String?) {}

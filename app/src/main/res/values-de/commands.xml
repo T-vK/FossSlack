@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="command_confirm">%1$s ausführen?</string>
+    <string name="command_post_channel">Slackbot kann diese Erinnerung in #%1$s posten. Alle im Channel können die Nachricht sehen.</string>
+    <string name="command_effect">Slack oder eine verbundene App erhält diese Angaben. Manche Befehle posten Nachrichten oder ändern Einstellungen.</string>
+    <string name="command_run">Befehl ausführen</string>
+    <string name="command_received">Slack hat %1$s erhalten</string>
+    <string name="command_check_slack">Slack hat keinen Bestätigungstext gesendet. Prüfe in Slack das Ergebnis und mögliche weitere Schritte.</string>
+    <string name="command_channel">Channel nicht eindeutig. Gib den genauen Namen eines Channels an, dem du beigetreten bist.</string>
+    <string name="command_user">Person nicht eindeutig. Verwende \@me für dich selbst oder einen eindeutigen \@Benutzernamen.</string>
+    <string name="command_syntax">Prüfe den Befehl. Um Text mit einem / am Anfang zu senden, setze ihn in Backticks.</string>
+    <string name="command_remind">Gib eine Erinnerung und eine Uhrzeit an, z. B. /remind me Pause in 5 minutes</string>
+    <string name="command_unavailable">Dieser Befehl ist für deine Sitzung nicht verfügbar. Probiere ihn direkt in Slack aus.</string>
+    <string name="command_uncertain">Keine Bestätigung von Slack. Prüfe vor einem erneuten Versuch, ob Slack den Befehl bereits ausgeführt hat.</string>
+    <string name="command_failed">Slack hat den Befehl abgelehnt. Prüfe den Befehl und die Argumente.</string>
+</resources>

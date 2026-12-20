@@ -104,11 +104,12 @@ class ScreenTest {
             sent.add(screen.draft)
             screen = screen.copy(sending = true)
         }
-        override fun setPresence(value: Presence) {
+        override fun setPresence(value: Presence, activeMinutes: Int?) {
             presenceChoices.add(value)
             val inbox = requireNotNull(screen.inbox)
             screen = screen.copy(
                 keepActive = value == Presence.ACTIVE,
+                activeUntil = activeMinutes?.let { System.currentTimeMillis() + it * 60_000L },
                 inbox = when (value) {
                     Presence.ACTIVE -> inbox.copy(presence = Presence.AUTO)
                     Presence.AWAY -> inbox.copy(presence = Presence.AWAY, active = false)
@@ -120,6 +121,7 @@ class ScreenTest {
         override fun realTime(enabled: Boolean) {
             screen = screen.copy(realTime = enabled, alerts = enabled || screen.alerts)
         }
+        override fun testPush() { screen = screen.copy(deliveryTest = DeliveryTest.COUNTDOWN) }
         override fun cloudPush(enabled: Boolean) {
             pushChoices.add(enabled)
             screen = screen.copy(push = if (enabled) PushState.TESTING else PushState.OFF, realTime = false)
@@ -635,11 +637,52 @@ class ScreenTest {
         ui.onNodeWithText("Message 79").assertIsDisplayed()
     }
 
+    @Test fun activeRequiresConfirmationAndSupportsCustomReturnToAuto() {
+        show()
+        ui.onNodeWithTag("profile").performClick()
+        val active = ui.onNodeWithTag("profile-presence-active")
+        val warning = ui.activity.getString(R.string.active_warning)
+        ui.onNodeWithText(warning).assertDoesNotExist()
+        active.performScrollTo().performClick()
+        ui.onNodeWithText(warning).assertIsDisplayed()
+        ui.onNodeWithTag("active-timer").assertIsOff()
+        ui.onNodeWithTag("active-cancel").performClick()
+        ui.onNodeWithTag("profile-presence-auto").assertIsSelected()
+        ui.runOnIdle { assertTrue(presenceChoices.isEmpty()) }
+
+        active.performClick()
+        ui.onNodeWithTag("active-timer").performClick()
+        ui.onNodeWithTag("duration-unit").performClick()
+        ui.onNodeWithText(ui.activity.getString(R.string.status_minutes)).performClick()
+        ui.onNodeWithTag("duration").performTextReplacement("0")
+        ui.onNodeWithTag("active-confirm").assertIsNotEnabled()
+        ui.onNodeWithTag("duration").performTextReplacement("37")
+        val earliest = System.currentTimeMillis() + 37 * 60_000L
+        ui.onNodeWithTag("active-confirm").performClick()
+        active.assertIsSelected()
+        ui.onNodeWithTag("active-until").assertIsDisplayed()
+        ui.runOnIdle {
+            assertEquals(listOf(Presence.ACTIVE), presenceChoices)
+            assertTrue(requireNotNull(screen.activeUntil) in earliest..(System.currentTimeMillis() + 37 * 60_000L))
+        }
+
+        active.performClick()
+        ui.onNodeWithTag("active-timer").assertIsOn().performClick()
+        ui.onNodeWithTag("active-confirm").performClick()
+        ui.onNodeWithTag("active-until").assertDoesNotExist()
+        ui.runOnIdle {
+            assertTrue(screen.keepActive)
+            assertEquals(null, screen.activeUntil)
+        }
+    }
+
     @Test fun activeSelectionStaysInTheProfileWithoutOverridingTheSlackDot() {
         show(workspace.copy(inbox = workspace.inbox!!.copy(active = false)))
         ui.onNodeWithTag("profile").performClick()
         ui.onNodeWithTag("profile-presence-auto").performScrollTo().assertIsSelected()
-        ui.onNodeWithTag("profile-presence-active").performClick().assertIsSelected()
+        ui.onNodeWithTag("profile-presence-active").performClick()
+        ui.onNodeWithTag("active-confirm").performClick()
+        ui.onNodeWithTag("profile-presence-active").assertIsSelected()
         ui.onNodeWithTag("profile-presence-auto").assertIsNotSelected()
         ui.onNodeWithText("Example · Away").performScrollTo().assertIsDisplayed()
         ui.onNodeWithTag("dismiss-profile").performScrollTo().performClick()
@@ -724,7 +767,9 @@ class ScreenTest {
         show()
         ui.onNodeWithTag("profile").performClick()
         ui.onNodeWithTag("profile-presence-auto").performScrollTo().assertIsSelected()
-        ui.onNodeWithTag("profile-presence-active").performClick().assertIsSelected()
+        ui.onNodeWithTag("profile-presence-active").performClick()
+        ui.onNodeWithTag("active-confirm").performClick()
+        ui.onNodeWithTag("profile-presence-active").assertIsSelected()
         ui.onNodeWithTag("profile-presence-away").performClick().assertIsSelected()
         ui.runOnIdle { assertEquals(Presence.AWAY, screen.inbox!!.presence) }
         ui.onNodeWithTag("profile-presence-auto").performClick().assertIsSelected()
@@ -747,7 +792,7 @@ class ScreenTest {
         ui.onNodeWithTag("login").assertIsDisplayed()
     }
 
-    @Test fun cloudMessagingIsOptInAndDisablesLiveAlertsDuringTestingAndAfterVerification() {
+    @Test fun onlyOneDeliveryMethodIsSelectedAndVerifiedFcmSupportsAPrivateTest() {
         show()
         ui.onNodeWithTag("more").performClick()
         ui.onNodeWithTag("account").performClick()
@@ -756,19 +801,25 @@ class ScreenTest {
         val live = ui.onNodeWithTag("real-time")
         cloud.assertDoesNotExist()
         ui.onNodeWithTag("alerts").performScrollTo().performClick()
-        cloud.performScrollTo().assertIsOff().assertTextContains(ui.activity.getString(R.string.ws_push_hint))
+        cloud.performScrollTo().assertIsNotSelected().assertTextContains(ui.activity.getString(R.string.ws_push_hint))
         status.assertDoesNotExist()
         ui.runOnIdle { assertTrue(pushChoices.isEmpty()) }
-        live.performScrollTo().performClick().assertIsOn()
-        cloud.performScrollTo().performClick().assertIsOn()
-        live.assertIsOff().assertIsNotEnabled()
+        live.performScrollTo().performClick().assertIsSelected()
+        cloud.performScrollTo().performClick().assertIsSelected()
+        live.assertIsNotSelected()
         status.performScrollTo().assertTextContains(ui.activity.getString(R.string.ws_push_testing))
         ui.runOnIdle { screen = screen.copy(push = PushState.VERIFIED, keepActive = true) }
         status.assertTextContains(ui.activity.getString(R.string.ws_push_verified))
         ui.onNodeWithText(ui.activity.getString(R.string.ws_push_active)).performScrollTo().assertIsDisplayed()
         ui.onNodeWithTag("cloud-push-retry").assertDoesNotExist()
-        live.assertIsNotEnabled()
-        cloud.performScrollTo().assertIsOn().performClick().assertIsOff()
+        ui.onNodeWithTag("test-push").performScrollTo().assertIsEnabled().performClick()
+        ui.onNodeWithTag("test-push").assertIsNotEnabled()
+        ui.onNodeWithTag("test-push-result").performScrollTo().assertTextContains(ui.activity.getString(R.string.delivery_countdown))
+        ui.runOnIdle { screen = screen.copy(deliveryTest = DeliveryTest.RECEIVED) }
+        ui.onNodeWithTag("test-push-result").assertTextContains(ui.activity.getString(R.string.delivery_received))
+        ui.onNodeWithTag("regular-checks").performScrollTo().performClick().assertIsSelected()
+        cloud.assertIsNotSelected()
+        ui.onNodeWithTag("test-push").assertDoesNotExist()
         status.assertDoesNotExist()
         live.assertIsEnabled()
         ui.onNodeWithTag("alerts").performScrollTo().assertIsOn().performClick()
@@ -792,14 +843,14 @@ class ScreenTest {
             ui.runOnIdle { screen = screen.copy(push = failure) }
             val fallback = ui.activity.getString(R.string.ws_push_fallback, ui.activity.getString(reason))
             ui.onNodeWithTag("cloud-push-state").performScrollTo().assertTextContains(fallback)
-            cloud.assertIsOff()
+            cloud.assertIsNotSelected()
             ui.onNodeWithTag("alerts").assertIsOn()
             ui.onNodeWithTag("real-time").assertIsEnabled()
             ui.onNodeWithTag("cloud-push-retry").performScrollTo().performClick()
-            cloud.assertIsOn()
+            cloud.assertIsSelected()
             ui.onNodeWithTag("cloud-push-retry").assertDoesNotExist()
         }
-        cloud.performScrollTo().performClick().assertIsOff()
+        ui.onNodeWithTag("regular-checks").performScrollTo().performClick().assertIsSelected()
         ui.onNodeWithTag("cloud-push-state").assertDoesNotExist()
         ui.runOnIdle { assertEquals(List(6) { true } + false, pushChoices) }
     }
@@ -811,7 +862,7 @@ class ScreenTest {
         val message = ui.activity.getString(R.string.ws_push_fallback, ui.activity.getString(R.string.ws_push_session))
         ui.onNodeWithTag("cloud-push-state").performScrollTo().assertTextContains(message)
         ui.onNodeWithTag("cloud-push-retry").assertDoesNotExist()
-        ui.onNodeWithTag("cloud-push").assertIsOff()
+        ui.onNodeWithTag("cloud-push").assertIsNotSelected()
         ui.onNodeWithTag("alerts").assertIsOn()
         ui.onNodeWithTag("real-time").assertIsEnabled()
     }
@@ -821,11 +872,13 @@ class ScreenTest {
         ui.onNodeWithTag("more").performClick()
         ui.onNodeWithTag("account").performClick()
         ui.onNodeWithTag("connection-state").assertDoesNotExist()
-        ui.onNodeWithTag("real-time").performScrollTo().assertIsOff().performClick()
+        ui.onNodeWithTag("alerts").performScrollTo().performClick()
+        ui.onNodeWithTag("real-time").performScrollTo().assertIsNotSelected().performClick()
         ui.onNodeWithTag("connection-state").performScrollTo().assertTextContains("Connecting to Slack…")
         ui.runOnIdle { screen = screen.copy(connected = true) }
         ui.onNodeWithTag("connection-state").assertTextContains("Connected to Slack")
-        ui.onNodeWithTag("real-time").performScrollTo().assertIsOn().performClick()
+        ui.onNodeWithTag("real-time").performScrollTo().assertIsSelected()
+        ui.onNodeWithTag("regular-checks").performScrollTo().performClick()
         ui.onNodeWithTag("connection-state").assertDoesNotExist()
     }
 

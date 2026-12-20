@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="command_confirm">Run %1$s?</string>
+    <string name="command_post_channel">Slackbot can post this reminder in #%1$s. Everyone in the channel can see the message.</string>
+    <string name="command_effect">Slack or a connected app will receive these details. Some commands post messages or change settings.</string>
+    <string name="command_run">Run command</string>
+    <string name="command_received">Slack received %1$s</string>
+    <string name="command_check_slack">Slack sent no confirmation text. Check Slack for the result or any further steps.</string>
+    <string name="command_channel">Couldn’t identify the channel. Use the exact name of a channel you’ve joined.</string>
+    <string name="command_user">Couldn’t identify the person. Use \@me for yourself or a unique \@username.</string>
+    <string name="command_syntax">Check the slash command. To post literal text starting with /, wrap it in backticks.</string>
+    <string name="command_remind">Include a reminder and time, for example /remind me Stretch in 5 minutes</string>
+    <string name="command_unavailable">This command is unavailable for your Slack session. Try it in Slack.</string>
+    <string name="command_uncertain">No confirmation from Slack. Check Slack before trying again to avoid running the command twice.</string>
+    <string name="command_failed">Slack declined this command. Check the command and its arguments.</string>
+</resources>

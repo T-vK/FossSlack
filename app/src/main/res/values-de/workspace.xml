@@ -20,7 +20,6 @@
     <string name="ws_auto">Automatisch</string>
     <string name="ws_checking_availability">Verfügbarkeit wird geprüft</string>
     <string name="ws_availability">Verfügbarkeit</string>
-    <string name="ws_availability_hint">Bei „Automatisch“ legt Slack deine Verfügbarkeit fest. Bei „Aktiv“ meldet FossSlack auch im Hintergrund regelmäßig Aktivität. Das erfordert eine dauerhafte Benachrichtigung und kann mehr Akku verbrauchen. Slack bestimmt, was der Punkt am Profilbild anzeigt.</string>
     <string name="ws_team_availability">%1$s · %2$s</string>
     <string name="ws_close_profile">Profil schließen</string>
     <string name="ws_manage_status">Geplanten Status verwalten</string>
@@ -70,10 +69,10 @@
     <string name="ws_bright">Hell</string>
     <string name="ws_dark">Dunkel</string>
     <string name="ws_system">System</string>
-    <string name="ws_background_alerts">Benachrichtigungen im Hintergrund</string>
-    <string name="ws_background_hint">FossSlack sucht im Hintergrund nach neuen Direktnachrichten und Erwähnungen. Solange die Prüfung läuft, siehst du eine dauerhafte Benachrichtigung.</string>
-    <string name="ws_live_alerts">Echtzeitbenachrichtigungen</string>
-    <string name="ws_live_hint">Für neue Direktnachrichten und Erwähnungen hält FossSlack die Verbindung zu Slack offen. Nach 30 Sekunden ohne Verbindung erhältst du eine Warnung. Damit schaltest du auch Benachrichtigungen im Hintergrund ein. Der Akkuverbrauch kann deutlich steigen.</string>
+    <string name="ws_background_alerts">Nachrichtenbenachrichtigungen</string>
+    <string name="ws_background_hint">Direktnachrichten und Erwähnungen</string>
+    <string name="ws_live_alerts">Live-Verbindung</string>
+    <string name="ws_live_hint">Hält die Verbindung zu Slack offen. Verbraucht mehr Akku und warnt nach 30 Sekunden ohne Verbindung.</string>
     <string name="ws_connected">Mit Slack verbunden</string>
     <string name="ws_connecting">Verbindung zu Slack wird hergestellt …</string>
     <string name="ws_battery_exempt">Die Akkuoptimierung ist für FossSlack deaktiviert.</string>
@@ -85,17 +84,16 @@
     <string name="ws_sign_out_effect">FossSlack ruft auf diesem Gerät keine neuen Nachrichten mehr ab.</string>
     <string name="ws_cancel">Abbrechen</string>
     <string name="ws_push_title">Cloud Messaging (FCM)</string>
-    <string name="ws_push_hint">Melde dich direkt mit deinem Passwort an, um Cloud-Messaging auszuprobieren. FossSlack sendet auch mit microG ein Push-Token von Google an Slack und testet die Zustellung vor dem Wechsel.</string>
+    <string name="ws_push_hint">Spart Akku. Erfordert die Anmeldung mit Passwort und übermittelt ein Google-Push-Token über Play-Dienste oder microG an Slack.</string>
     <string name="ws_push_testing">Warten auf die Testbenachrichtigung. Hintergrundabfragen sind aktiv.</string>
-    <string name="ws_push_verified">Testbenachrichtigung erhalten. Gelegentliche Abfragen holen verpasste Nachrichten nach.</string>
+    <string name="ws_push_verified">FCM verbunden</string>
     <string name="ws_push_unavailable">FCM ist nicht verfügbar. Prüfe die Google Play-Dienste oder Cloud Messaging in microG.</string>
     <string name="ws_push_registration_failed">Dieses Gerät konnte nicht bei FCM registriert werden.</string>
-    <string name="ws_push_session">Slack hat Push für diese Sitzung abgelehnt. Versuche die direkte Anmeldung mit Passwort oder nutze Echtzeitbenachrichtigungen.</string>
-    <string name="ws_push_slack_rejected">Slack hat die Push-Registrierung abgelehnt. Du kannst Echtzeitbenachrichtigungen ohne FCM nutzen.</string>
+    <string name="ws_push_session">Slack erfordert für FCM die direkte Anmeldung mit Passwort.</string>
+    <string name="ws_push_slack_rejected">Slack hat die Push-Registrierung abgelehnt.</string>
     <string name="ws_push_timeout">Die Testbenachrichtigung ist nicht rechtzeitig angekommen.</string>
     <string name="ws_push_failed">Die Push-Zustellung konnte nicht bestätigt werden.</string>
     <string name="ws_push_fallback">%1$s Die Hintergrundabfragen laufen weiter.</string>
     <string name="ws_push_retry">Erneut testen</string>
     <string name="ws_push_active">Im Modus „Aktiv“ bleibt die Verbindung zu Slack offen und verbraucht zusätzlich Akku.</string>
-    <string name="ws_push_live_disabled">Schalte Cloud Messaging aus, um Echtzeitbenachrichtigungen zu nutzen.</string>
 </resources>

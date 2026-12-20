@@ -42,6 +42,15 @@ class NotificationsTest {
         assertNotEquals(notification.actions.first().actionIntent, notification.actions.last().actionIntent)
     }
 
+    @Test fun activeNotificationNamesFcmOnlyAfterVerification() {
+        val active = Screen(keepActive = true, alerts = true, connected = true)
+        fun message(push: PushState) = listenerNotification(context, active.copy(push = push))
+            .extras.getCharSequence(Notification.EXTRA_TEXT).toString()
+        assertFalse(message(PushState.TESTING).contains("FCM"))
+        assertTrue(message(PushState.VERIFIED).contains("FCM"))
+        assertFalse(message(PushState.OFF).contains("FCM"))
+    }
+
     @Test fun messagePreviewsArePrivateAndKeepIndependentDestinations() {
         if (Build.VERSION.SDK_INT >= 33 &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED

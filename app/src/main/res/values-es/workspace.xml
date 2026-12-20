@@ -20,7 +20,6 @@
     <string name="ws_auto">Auto</string>
     <string name="ws_checking_availability">Comprobando disponibilidad</string>
     <string name="ws_availability">Disponibilidad</string>
-    <string name="ws_availability_hint">En modo «Auto», Slack gestiona tu disponibilidad. En modo «Activo», FossSlack envía periódicamente una señal de actividad, incluso en segundo plano. Esto requiere una notificación permanente y puede aumentar el consumo de batería. Slack decide qué muestra el indicador de disponibilidad.</string>
     <string name="ws_team_availability">%1$s · %2$s</string>
     <string name="ws_close_profile">Cerrar perfil</string>
     <string name="ws_manage_status">Gestionar estado programado</string>
@@ -73,10 +72,10 @@
     <string name="ws_bright">Claro</string>
     <string name="ws_dark">Oscuro</string>
     <string name="ws_system">Sistema</string>
-    <string name="ws_background_alerts">Notificaciones en segundo plano</string>
-    <string name="ws_background_hint">FossSlack comprueba en segundo plano si tienes mensajes directos o menciones. Una notificación permanente indica que las comprobaciones están en curso.</string>
-    <string name="ws_live_alerts">Notificaciones en tiempo real</string>
-    <string name="ws_live_hint">FossSlack mantiene la conexión con Slack para recibir mensajes directos y menciones. Si pasas 30 segundos sin conexión, recibirás un aviso. Esta opción activa las notificaciones en segundo plano y puede aumentar considerablemente el consumo de batería.</string>
+    <string name="ws_background_alerts">Notificaciones de mensajes</string>
+    <string name="ws_background_hint">Mensajes directos y menciones</string>
+    <string name="ws_live_alerts">Conexión continua</string>
+    <string name="ws_live_hint">Mantiene la conexión con Slack. Consume más batería y avisa tras 30 segundos sin conexión.</string>
     <string name="ws_connected">Conectado a Slack</string>
     <string name="ws_connecting">Conectando con Slack…</string>
     <string name="ws_battery_exempt">La optimización de batería está desactivada para FossSlack.</string>
@@ -88,17 +87,16 @@
     <string name="ws_sign_out_effect">FossSlack dejará de buscar mensajes nuevos en este dispositivo.</string>
     <string name="ws_cancel">Cancelar</string>
     <string name="ws_push_title">Mensajería en la nube (FCM)</string>
-    <string name="ws_push_hint">Inicia sesión directamente con tu contraseña para probar la mensajería en la nube. FossSlack envía a Slack un token de Google, incluso con microG, y comprueba la entrega antes de cambiar de modo.</string>
+    <string name="ws_push_hint">Ahorra batería. Requiere acceso con contraseña y envía a Slack un token de Google mediante los servicios de Play o microG.</string>
     <string name="ws_push_testing">Esperando la notificación de prueba. Las comprobaciones en segundo plano siguen activas.</string>
-    <string name="ws_push_verified">Notificación de prueba recibida. Se buscarán mensajes pendientes de vez en cuando.</string>
+    <string name="ws_push_verified">FCM conectado</string>
     <string name="ws_push_unavailable">FCM no está disponible. Comprueba los Servicios de Google Play o la mensajería en la nube de microG.</string>
     <string name="ws_push_registration_failed">No se pudo registrar este teléfono en FCM.</string>
-    <string name="ws_push_session">Slack ha rechazado las notificaciones push para esta sesión. Prueba a iniciar sesión directamente con contraseña o usa los avisos en tiempo real.</string>
-    <string name="ws_push_slack_rejected">Slack rechazó el registro de notificaciones push. Puedes usar las notificaciones en tiempo real sin FCM.</string>
+    <string name="ws_push_session">Slack requiere acceso directo con contraseña para FCM.</string>
+    <string name="ws_push_slack_rejected">Slack rechazó el registro de notificaciones push.</string>
     <string name="ws_push_timeout">La notificación de prueba no llegó a tiempo.</string>
     <string name="ws_push_failed">No se pudo verificar la entrega de las notificaciones push.</string>
     <string name="ws_push_fallback">%1$s Las comprobaciones en segundo plano continúan.</string>
     <string name="ws_push_retry">Repetir la prueba</string>
     <string name="ws_push_active">El modo Activo mantiene la conexión con Slack y consume más batería.</string>
-    <string name="ws_push_live_disabled">Desactiva la mensajería en la nube para usar las notificaciones en tiempo real.</string>
 </resources>

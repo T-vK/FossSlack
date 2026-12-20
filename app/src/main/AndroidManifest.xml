@@ -31,6 +31,7 @@
             </intent-filter>
         </activity-alias>
         <service android:name=".StatusJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true" />
+        <service android:name=".PushTestService" android:foregroundServiceType="shortService" android:exported="false" />
         <service android:name=".PushJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true" />
         <receiver android:name=".PushReceiver" android:exported="true"
             android:permission="com.google.android.c2dm.permission.SEND">

@@ -41,6 +41,7 @@ import java.time.format.FormatStyle
 
 @Composable
 internal fun Conversation(room: Room, state: Screen, actions: Actions) {
+    CommandDialog(state, actions)
     val roomName = if (room.direct) room.title else "# ${room.title}"
     // Keep the room's scroll anchor even when its timeline leaves Composition.
     val roomList = rememberLazyListState()

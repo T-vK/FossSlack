@@ -48,8 +48,8 @@
     <string name="chat_channel_connection">Avisos de conexión</string>
     <string name="chat_connected">Conexión con Slack establecida</string>
     <string name="chat_reconnecting">Restableciendo la conexión con Slack…</string>
-    <string name="chat_realtime_alerts">%1$s · Notificaciones en tiempo real</string>
-    <string name="chat_background_alerts">%1$s · Notificaciones en segundo plano</string>
+    <string name="chat_realtime_alerts">%1$s · Conexión continua</string>
+    <string name="chat_background_alerts">%1$s · Comprobaciones periódicas</string>
     <string name="chat_checking_missed">Conectando con Slack · Buscando mensajes pendientes</string>
     <string name="chat_checking_messages">Buscando mensajes directos y menciones</string>
     <string name="chat_active_on">Modo «Activo» habilitado</string>

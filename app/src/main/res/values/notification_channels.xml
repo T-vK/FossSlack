@@ -1,0 +1,4 @@
+<resources>
+    <string name="error_messages_channel">In Android settings, allow “Direct messages and mentions” for FossSlack.</string>
+    <string name="chat_fcm_alerts">%1$s · Notifications via FCM</string>
+</resources>

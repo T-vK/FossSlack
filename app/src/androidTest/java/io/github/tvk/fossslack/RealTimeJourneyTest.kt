@@ -130,6 +130,33 @@ class RealTimeJourneyTest {
             scenario.moveToState(Lifecycle.State.RESUMED)
         }
 
+    @Test fun restoredActiveTimerStopsTheServiceWhileTheActivityIsInTheBackground() =
+        withWorkspace { scenario, _, rpc ->
+            val saved = SessionStore(app)
+            val deadline = System.currentTimeMillis() + 5_000
+            val socket = FakeSocket()
+            saved.saveActive(true, deadline)
+            try {
+                scenario.onActivity {
+                    controller.restore(SlackClient(rpc, socket), keepActive = saved.keepActive, activeUntil = saved.activeUntil)
+                    app.startForegroundService(Intent(app, AlertService::class.java))
+                }
+                val title = app.getString(R.string.active_until, activeTime(app, deadline))
+                await("the restored Active deadline in the notification") {
+                    service()?.extras?.getCharSequence(Notification.EXTRA_TITLE) == title && socket.keepingActive
+                }
+                scenario.moveToState(Lifecycle.State.CREATED)
+                await("timer expiry and listener shutdown") {
+                    !controller.state.value.keepActive && !socket.keepingActive && !socket.connected.value && service() == null
+                }
+                assertNull(saved.activeUntil)
+                assertFalse(saved.keepActive)
+                assertNull(rpc.lastPresence)
+            } finally {
+                saved.saveActive(false, null)
+            }
+        }
+
     @Test fun liveDeliveryInBackgroundWarnsOnlyAfterSustainedDisconnectAndRecovers() =
         withWorkspace { scenario, socket, _ ->
             scenario.onActivity {

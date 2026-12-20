@@ -64,9 +64,14 @@ internal class SessionStore(context: Context) {
         get() = prefs.getBoolean("realTime", false)
         set(value) { prefs.edit().putBoolean("realTime", value).apply() }
 
-    var keepActive: Boolean
-        get() = prefs.getBoolean("keepActive", false)
-        set(value) { prefs.edit().putBoolean("keepActive", value).apply() }
+    val keepActive: Boolean get() = prefs.getBoolean("keepActive", false)
+    val activeUntil: Long? get() = prefs.getLong("activeUntil", 0).takeIf { it > 0 }
+
+    fun saveActive(enabled: Boolean, until: Long?) {
+        val edit = prefs.edit().putBoolean("keepActive", enabled)
+        if (enabled && until != null) edit.putLong("activeUntil", until) else edit.remove("activeUntil")
+        edit.apply()
+    }
 
     // Hash local settings by workspace and member so another login cannot inherit them.
     private fun roomHash(account: Account, room: String): String {
@@ -158,7 +163,8 @@ internal class SessionStore(context: Context) {
         val data = cipher.iv + cipher.doFinal(record.joinToString("\n").toByteArray())
         // Preferences scoped to a workspace and user can stay. Never transfer an
         // old account's scheduled status, background service or alert cursors.
-        val replace = prefs.edit().remove("scheduled").remove("push").remove("keepActive").remove("realTime")
+        val replace = prefs.edit().remove("scheduled").remove("push").remove("keepActive").remove("activeUntil")
+            .remove("realTime")
             .remove("alerts").remove("since").putString("workspace", Base64.encodeToString(data, Base64.NO_WRAP))
         prefs.all.keys.filter { it.startsWith("seen.") }.forEach { replace.remove(it) }
         check(replace.commit())

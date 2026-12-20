@@ -52,6 +52,60 @@ class JourneyTest {
         it.tag == room && it.id == ALERT_ID
     }?.notification
 
+    @Test fun slashDraftRequiresConfirmationAndUsesTheCommandApiWithoutPostingChatText() {
+        val controller = app.controller
+        check(controller.state.value.account == null && SessionStore(app).load() == null)
+        val fixture = WorkspaceRpc()
+        val commands = mutableListOf<Map<String, String>>()
+        val client = SlackClient(Rpc { method, args ->
+            if (method == "chat.command") {
+                commands.add(args)
+                if (args["command"] != "/remind") throw SlackError("unknown_command")
+                buildJsonObject { put("ok", true); put("text", "Reminder received") }
+            } else fixture.call(method, args)
+        })
+        try {
+            instrumentation.runOnMainSync { controller.restore(client) }
+            ActivityScenario.launch(MainActivity::class.java).use {
+                ui.onNodeWithTag("room-$DM").performClick()
+                val draft = ui.onNodeWithTag("draft")
+                val send = ui.onNodeWithTag("send")
+                val request = "/remind #projects @me Test in 3 minutes"
+                draft.performTextReplacement(request)
+                send.performClick()
+                ui.onNodeWithTag("command-preview").assertTextEquals("/remind #projects @Alex Test in 3 minutes")
+                ui.onNodeWithText(app.getString(R.string.command_post_channel, "projects")).assertExists()
+                ui.onNodeWithTag("command-cancel").performClick()
+                draft.assertTextContains(request)
+                ui.runOnIdle { assertTrue(commands.isEmpty() && fixture.posts.isEmpty()) }
+
+                send.performClick()
+                ui.onNodeWithTag("command-run").performClick()
+                ui.onNodeWithTag("command-result").assertTextEquals("Reminder received")
+                ui.onNodeWithTag("command-close").performClick()
+                ui.onNodeWithText("Reminder received").assertDoesNotExist()
+                ui.runOnIdle {
+                    assertEquals(mapOf("channel" to DM, "command" to "/remind",
+                        "text" to "<#$CHANNEL> <@U1> Test in 3 minutes"), commands.single())
+                    assertTrue(controller.state.value.draft.isEmpty())
+                    assertTrue(fixture.posts.isEmpty())
+                }
+
+                draft.performTextReplacement("/missing private draft")
+                send.performClick()
+                ui.onNodeWithTag("command-run").performClick()
+                ui.onNodeWithText(app.getString(R.string.command_unavailable)).assertExists()
+                draft.assertTextContains("/missing private draft")
+                ui.runOnIdle {
+                    assertEquals(2, commands.size)
+                    assertTrue(fixture.posts.isEmpty())
+                }
+            }
+        } finally {
+            instrumentation.runOnMainSync { controller.restore(null) }
+        }
+    }
+
     @Test fun archiveFollowsSlackAndRemembersLocalChangesAcrossAReopenedSession() {
         val controller = app.controller
         val store = SessionStore(app)
@@ -250,11 +304,17 @@ class JourneyTest {
                 ui.onNodeWithTag("back").performClick()
                 ui.onNodeWithTag("profile").performClick()
                 ui.onNodeWithTag("profile-presence-auto").performScrollTo().assertIsSelected()
-                ui.onNodeWithTag("profile-presence-active").assertIsNotSelected().performClick().assertIsSelected()
+                ui.onNodeWithTag("profile-presence-active").assertIsNotSelected().performClick()
+                ui.onNodeWithTag("active-timer").performClick()
+                ui.onNodeWithTag("active-confirm").performClick()
                 ui.waitUntil(10_000) { controller.state.value.keepActive && listener() != null }
+                ui.onNodeWithTag("profile-presence-active").assertIsSelected()
+                val deadline = requireNotNull(controller.state.value.activeUntil)
+                assertEquals(deadline, SessionStore(app).activeUntil)
                 ui.onNodeWithTag("profile-presence-away").performClick().assertIsSelected()
                 ui.onNodeWithTag("profile-presence-auto").performClick().assertIsSelected()
                 ui.waitUntil(10_000) { !controller.state.value.keepActive && listener() == null }
+                assertNull(SessionStore(app).activeUntil)
                 ui.runOnIdle { assertEquals(listOf("auto", "away", "auto"), fixture.changes) }
                 ui.onNodeWithTag("dismiss-profile").performScrollTo().performClick()
 

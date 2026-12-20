@@ -182,6 +182,7 @@ internal class SlackClient(
     private suspend fun refreshNames(me: Account) {
         val users = linkedMapOf(me.userId to me.user)
         val pictures = mutableMapOf<String, String>()
+        val handles = mutableMapOf<String, String>()
         val statuses = mutableMapOf<String, ProfileStatus>()
         val eligible = mutableSetOf<String>()
         try {
@@ -198,7 +199,11 @@ internal class SlackClient(
                     .ifBlank { profile?.str("real_name").orEmpty() }
                     .ifBlank { member.str("real_name") }
                     .ifBlank { member.str("name") }
-                if (id.isNotBlank() && label.isNotBlank()) users[id] = label
+                if (id.isNotBlank() && label.isNotBlank()) {
+                    users[id] = label
+                    val handle = member.str("name")
+                    if (handle.isNotBlank() && handle != label) handles[id] = handle
+                }
                 // Preserve display names in old conversations even for people who
                 // are no longer available as recipients for a new message.
                 if (userIdPattern.matches(id) && id != "USLACKBOT" && label.isNotBlank() &&
@@ -213,7 +218,7 @@ internal class SlackClient(
         avatars = pictures
         memberStatuses = statuses
         eligible.add(me.userId)
-        contacts = eligible.map { Contact(it, users.getValue(it)) }.sortedWith(
+        contacts = eligible.map { Contact(it, users.getValue(it), handles[it].orEmpty()) }.sortedWith(
             compareBy<Contact> { it.id != me.userId }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name },
         )
         namesUntil = now() + 30 * 60_000
@@ -603,12 +608,19 @@ internal class SlackClient(
 
     override suspend fun send(roomId: String, text: String, threadTs: String?) {
         if (text.isBlank()) throw SlackError("no_text")
+        if (text.startsCommand()) throw SlackError("command_syntax")
         if (threadTs != null && !slackTimestamp.matches(threadTs)) throw SlackError("invalid_ts")
         val escaped = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         val args = channel(roomId) + mapOf(
             "text" to escaped, "unfurl_links" to "false", "unfurl_media" to "false",
         )
         rpc.call("chat.postMessage", if (threadTs == null) args else args + ("thread_ts" to threadTs))
+    }
+
+    override suspend fun command(command: SlashCommand): CommandReceipt {
+        if (!conversationId.matches(command.roomId)) throw SlackError("invalid_channel")
+        if (command.threadTs != null && !slackTimestamp.matches(command.threadTs)) throw SlackError("invalid_ts")
+        return rpc.executeCommand(command)
     }
 
     override suspend fun mark(roomId: String, timestamp: String) {

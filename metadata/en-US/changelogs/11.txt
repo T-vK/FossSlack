@@ -1,0 +1,4 @@
+• Verify FCM privately. Tap Test FCM in 10 seconds and lock your phone. The success notification requires a matching push from Slack.
+• Choose cloud messaging, a live connection or periodic checks under Message notifications.
+• Confirm Active and optionally set a timer to return to Auto.
+• Review slash commands before sending them to Slack. Failed commands no longer appear as ordinary messages.

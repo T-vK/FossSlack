@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="active_title">Aktiv bleiben?</string>
+    <string name="active_warning">Ohne Timer bleibst du so lange aktiv, bis du deine Verfügbarkeit änderst.</string>
+    <string name="active_return_after">Zurück zu „Automatisch“ nach</string>
+    <string name="active_confirm">Aktiv bleiben</string>
+    <string name="active_auto_at">Automatisch ab %1$s</string>
+    <string name="active_until">Aktiv bis %1$s</string>
+</resources>

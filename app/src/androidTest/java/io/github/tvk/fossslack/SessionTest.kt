@@ -92,12 +92,16 @@ class SessionTest {
         try {
             store.save(example)
             store.alerts = true
-            store.keepActive = true
+            val deadline = System.currentTimeMillis() + 3_600_000
+            store.saveActive(true, deadline)
             assertTrue(SessionStore(context).keepActive)
+            assertEquals(deadline, SessionStore(context).activeUntil)
             store.alerts = false
             assertTrue(SessionStore(context).keepActive)
             store.save(example)
             assertFalse(SessionStore(context).keepActive)
+            assertNull(SessionStore(context).activeUntil)
+            store.saveActive(true, deadline)
             store.alerts = true
             val stored = requireNotNull(prefs.getString("workspace", null))
             assertFalse(stored.contains("testfixture"))
@@ -113,6 +117,8 @@ class SessionTest {
             InstrumentationRegistry.getInstrumentation().runOnMainSync { store.clear() }
         }
         assertNull(store.load())
+        assertNull(store.activeUntil)
+        assertFalse(store.keepActive)
         assertFalse(store.alerts)
     }
 }

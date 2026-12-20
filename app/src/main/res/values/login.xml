@@ -44,4 +44,16 @@
     <string name="login_inactive">This account or workspace is inactive. Contact a workspace administrator.</string>
     <string name="login_auth_failed">Slack couldn’t confirm the new session. Please sign in again.</string>
     <string name="login_unknown_workspace">Slack couldn’t find this workspace. Check the URL.</string>
+    <string name="login_step_workspace">Workspace lookup</string>
+    <string name="login_step_password">Password sign-in</string>
+    <string name="login_step_verification">Code verification</string>
+    <string name="login_step_session">Session check</string>
+    <string name="login_step_storage">Saving the session</string>
+    <string name="login_copy_diagnostic">Copy diagnostic details</string>
+    <string name="login_diagnostic_copied">Copied</string>
+    <string name="login_declined">Slack declined this sign-in. Check the workspace, email and password.</string>
+    <string name="login_bad_reply">FossSlack couldn’t read Slack’s response. Check your connection and try again.</string>
+    <string name="login_no_session">Slack didn’t return a usable session. You can try signing in on Slack’s website.</string>
+    <string name="login_http_error">Slack didn’t accept the request. Check your connection or try again later.</string>
+    <string name="login_edit">Edit details</string>
 </resources>

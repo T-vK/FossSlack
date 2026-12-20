@@ -44,6 +44,13 @@ class ScreenTest {
     private var statusLoads = 0
     private val presenceChoices = mutableListOf<Presence>()
     private val pushChoices = mutableListOf<Boolean>()
+    private val savedLogins = listOf(
+        SavedAccount("first", "northwind.slack.com", "member@example.invalid"),
+        SavedAccount("second", "southwind.slack.com", "member@example.invalid", hasPassword = false),
+    )
+    private val accountChoices = mutableListOf<String>()
+    private var accountStoreUnavailable = false
+    private var loginRequests = 0
     private var delayStatusSave = false
     private val recipients = mutableListOf<Contact>()
     private var sent = mutableListOf<String>()
@@ -51,7 +58,12 @@ class ScreenTest {
     private var replies: List<Message> = emptyList()
     private val actions = object : Actions {
         override fun userInteraction() { interactions++ }
-        override fun login() { screen = workspace }
+        override fun login() { loginRequests++; screen = workspace }
+        override suspend fun savedAccounts(): List<SavedAccount> {
+            check(!accountStoreUnavailable)
+            return savedLogins
+        }
+        override fun switchAccount(id: String) { accountChoices.add(id) }
         override fun logout() { screen = Screen(checkingLogin = false) }
         override fun open(room: Room) { screen = screen.copy(room = room) }
         override fun startDirect(contact: Contact) {
@@ -648,6 +660,66 @@ class ScreenTest {
         }
     }
 
+    @Test fun profileSwitchUsesTheSelectedAccountEvenForMatchingEmailAddresses() {
+        show()
+        for (saved in savedLogins) {
+            ui.onNodeWithTag("profile").performClick()
+            ui.onNodeWithTag("switch-account").performScrollTo().performClick()
+            val row = "profile-account-${saved.id}"
+            ui.waitUntil(5_000) { ui.onAllNodesWithTag(row).fetchSemanticsNodes().isNotEmpty() }
+            val action = if (saved.hasPassword) R.string.ws_sign_in_saved else R.string.chat_continue_to_slack
+            ui.onNodeWithTag(row).assertTextContains(saved.email).assertTextContains(saved.workspace)
+                .assertTextContains(ui.activity.getString(action)).performClick()
+            ui.onNodeWithTag("profile-confirm-forget").assertDoesNotExist()
+            ui.onNodeWithTag("switch-account").assertDoesNotExist()
+        }
+        ui.runOnIdle {
+            assertEquals(savedLogins.map { it.id }, accountChoices)
+            assertEquals(0, loginRequests)
+            assertEquals(workspace, screen)
+        }
+    }
+
+    @Test fun profileStillOffersAddAccountWhenSavedLoginsCannotBeRead() {
+        accountStoreUnavailable = true
+        show()
+        ui.onNodeWithTag("profile").performClick()
+        ui.onNodeWithTag("switch-account").performScrollTo().performClick()
+        ui.onNodeWithText(ui.activity.getString(R.string.login_accounts_unavailable)).assertIsDisplayed()
+        ui.onNodeWithTag("profile-add-account").assertTextContains("Add account").performClick()
+        ui.runOnIdle {
+            assertEquals(1, loginRequests)
+            assertTrue(accountChoices.isEmpty())
+            assertEquals(workspace, screen)
+        }
+    }
+
+    @Test fun settingsLinksToTheProfileAndReturnsAfterEditingStatus() {
+        show()
+        ui.onNodeWithTag("more").performClick()
+        ui.onNodeWithText(ui.activity.getString(R.string.login_switch_account)).assertDoesNotExist()
+        ui.onNodeWithTag("switch-account").assertDoesNotExist()
+        ui.onNodeWithTag("logout").assertDoesNotExist()
+        ui.onNodeWithTag("account").assertTextContains("Settings").performClick()
+        ui.onNodeWithText("Settings").assertIsDisplayed()
+        ui.onNodeWithTag("switch-account").assertDoesNotExist()
+        ui.onNodeWithTag("logout").assertDoesNotExist()
+
+        ui.onNodeWithTag("settings-profile").performScrollTo().performClick()
+        ui.onNodeWithTag("profile-presence-auto").performScrollTo().assertIsSelected()
+        ui.onNodeWithTag("switch-account").performScrollTo().assertHasClickAction()
+        ui.onNodeWithTag("dismiss-profile").performScrollTo().performClick()
+        ui.onNodeWithTag("switch-account").assertDoesNotExist()
+        ui.onNodeWithTag("settings-profile").performScrollTo().performClick()
+        ui.onNodeWithTag("edit-status").performScrollTo().performClick()
+        ui.onNodeWithTag("status-text").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithTag("back").performClick()
+        ui.onNodeWithTag("settings-profile").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithTag("dismiss-profile").assertDoesNotExist()
+        ui.onNodeWithTag("back").performClick()
+        ui.onNodeWithTag("profile").assertIsDisplayed()
+    }
+
     @Test fun changeAvailabilityAndAlertsAndConfirmSignOut() {
         show()
         ui.onNodeWithTag("profile").performClick()
@@ -665,9 +737,11 @@ class ScreenTest {
         ui.onNodeWithTag("account").performClick()
         ui.onNodeWithTag("alerts").performScrollTo().assertIsOff().performClick()
         ui.runOnIdle { assertTrue(screen.alerts) }
+        ui.onNodeWithTag("settings-profile").performScrollTo().performClick()
         ui.onNodeWithTag("logout").performScrollTo().performClick()
         ui.onNodeWithText("Cancel").performClick()
-        ui.onNodeWithTag("logout").performClick()
+        ui.runOnIdle { assertEquals(workspace.account, screen.account) }
+        ui.onNodeWithTag("logout").performScrollTo().performClick()
         ui.onNodeWithTag("confirm-logout").performClick()
         ui.runOnIdle { assertEquals(null, screen.account) }
         ui.onNodeWithTag("login").assertIsDisplayed()

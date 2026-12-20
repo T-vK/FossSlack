@@ -3,12 +3,15 @@
     <string name="ws_archive">Archive</string>
     <string name="ws_empty_archive">The archive is empty</string>
     <!-- Workspace and profile -->
-    <string name="ws_profile">Profile and availability</string>
+    <string name="ws_profile">Status, availability and accounts</string>
     <string name="ws_search">Search</string>
     <string name="ws_more">More options</string>
     <string name="ws_new_message">New message</string>
     <string name="ws_refresh">Refresh</string>
-    <string name="ws_account">Account and alerts</string>
+    <string name="ws_account">Settings</string>
+    <string name="ws_add_account">Add account</string>
+    <string name="ws_sign_in_saved">Sign in with saved password</string>
+    <string name="ws_forget_failed">Couldn’t remove the saved sign-in. Please try again.</string>
     <string name="ws_edit_status">Edit status</string>
     <string name="ws_status_scheduled">Status scheduled</string>
     <string name="ws_set_status">Set a status</string>
@@ -62,7 +65,7 @@
     </plurals>
     <string name="ws_yesterday">Yesterday</string>
 
-    <!-- Account and alerts -->
+    <!-- Settings -->
     <string name="ws_theme">Theme</string>
     <string name="ws_bright">Bright</string>
     <string name="ws_dark">Dark</string>

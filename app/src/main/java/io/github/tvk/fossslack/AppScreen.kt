@@ -73,13 +73,21 @@ private enum class Page { WORKSPACE, ACCOUNT, NEW_DM, STATUS }
 @Composable
 private fun AccountScreen(state: Screen, actions: Actions, appearance: ThemePreference) {
     var page by rememberSaveable { mutableStateOf(Page.WORKSPACE) }
+    var statusOrigin by rememberSaveable { mutableStateOf(Page.WORKSPACE) }
+    fun openStatus() {
+        statusOrigin = page
+        page = Page.STATUS
+    }
+    fun goBack() {
+        page = if (page == Page.STATUS) statusOrigin else Page.WORKSPACE
+    }
     val room = state.room
     val account = state.account
     val pages = rememberSaveableStateHolder()
     LaunchedEffect(account?.teamId, account?.userId) { if (account != null) actions.loadStatus() }
     LaunchedEffect(room?.id) { if (room != null) page = Page.WORKSPACE }
     BackHandler(enabled = account != null && (room != null || page != Page.WORKSPACE)) {
-        if (room != null) actions.back() else page = Page.WORKSPACE
+        if (room != null) actions.back() else goBack()
     }
     Surface(color = MaterialTheme.colorScheme.background) {
         Column(
@@ -108,8 +116,10 @@ private fun AccountScreen(state: Screen, actions: Actions, appearance: ThemePref
                     account == null && state.checkingLogin -> Loading()
                     account == null -> Welcome(actions::login)
                     room != null -> key(room.id) { Conversation(room, state, actions) }
-                    page == Page.ACCOUNT -> Preferences(account, state, actions, appearance) { page = Page.WORKSPACE }
-                    page == Page.STATUS -> StatusEditor(state, actions) { page = Page.WORKSPACE }
+                    page == Page.ACCOUNT -> pages.SaveableStateProvider("settings") {
+                        Preferences(account, state, actions, appearance, editStatus = ::openStatus, back = ::goBack)
+                    }
+                    page == Page.STATUS -> StatusEditor(state, actions, back = ::goBack)
                     page == Page.NEW_DM -> ContactPicker(
                         account, state.inbox?.contacts.orEmpty(),
                         interaction = actions::userInteraction,
@@ -123,7 +133,7 @@ private fun AccountScreen(state: Screen, actions: Actions, appearance: ThemePref
                         Workspace(account, state, actions,
                             preferences = { page = Page.ACCOUNT },
                             compose = { page = Page.NEW_DM },
-                            editStatus = { page = Page.STATUS },
+                            editStatus = ::openStatus,
                         )
                     }
                 }

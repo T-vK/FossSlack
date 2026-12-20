@@ -39,6 +39,19 @@ internal class Session private constructor(
     }
 }
 
+// Tapping the current account should not discard its drafts, scheduled status or push registration.
+// Still replace a stale session or an explicit change of sign-in method (e.g. web to native).
+internal suspend fun Session.canKeepFor(candidate: Session, account: Account, validate: suspend () -> Account): Boolean {
+    if (teamId != candidate.teamId || isNative != candidate.isNative) return false
+    if (token == candidate.token && workspaceCookie == candidate.workspaceCookie) return true
+    val current = try {
+        validate()
+    } catch (_: SlackError) {
+        return false
+    }
+    return current.teamId == account.teamId && current.userId == account.userId
+}
+
 // The discriminator is encrypted and authenticated, and cannot be a legacy team ID.
 private const val NATIVE_RECORD = "native:1"
 

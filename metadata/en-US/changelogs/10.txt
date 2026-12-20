@@ -1,0 +1,4 @@
+• Tap your profile picture to switch accounts, add or forget a saved login, or sign out. Choosing a saved account starts sign-in immediately.
+• Settings now links to status, availability and accounts.
+• Handle verification prompts even on HTTP errors. Enter codes in FossSlack and complete interactive challenges on Slack’s page.
+• If sign-in fails, see the step and copy a short diagnostic without sharing a screenshot.

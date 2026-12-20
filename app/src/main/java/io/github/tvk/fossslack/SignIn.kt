@@ -8,6 +8,8 @@ import android.view.ViewGroup.LayoutParams
 import android.webkit.*
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -78,7 +80,8 @@ internal fun loginBrowser(context: Context): WebView = WebView(context).apply {
 
 @Composable
 internal fun SignIn(
-    onCancel: () -> Unit, connect: suspend (Session) -> Int?, onSuccess: (saveError: Boolean) -> Unit,
+    initialAccountId: String?,
+    onCancel: () -> Unit, connect: suspend (Session) -> LoginProblem?, onSuccess: (saveError: Boolean) -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
     val vault = remember { SavedAccounts(context) }
@@ -88,6 +91,8 @@ internal fun SignIn(
     var assistant by remember { mutableStateOf<LoginAutofill?>(null) }
     var requestedSave by remember { mutableStateOf<LoginDetails?>(null) }
     var accounts by remember { mutableStateOf(emptyList<SavedAccount>()) }
+    var selectedId by remember { mutableStateOf(initialAccountId) }
+    var waitingForSelection by remember { mutableStateOf(initialAccountId != null) }
     var unavailable by remember { mutableStateOf(false) }
     var reset by remember { mutableStateOf(false) }
     fun updateAccounts(edit: () -> Unit = {}) {
@@ -95,6 +100,7 @@ internal fun SignIn(
             val result = withContext(Dispatchers.IO) { runCatching { edit(); vault.list() } }
             unavailable = result.isFailure
             accounts = result.getOrDefault(emptyList())
+            waitingForSelection = false
         }
     }
     LaunchedEffect(Unit) { updateAccounts() }
@@ -106,7 +112,7 @@ internal fun SignIn(
     var opening by remember { mutableStateOf(false) }
     var complete by remember { mutableStateOf(false) }
     // Both routes must activate the new workspace before saving any requested sign-in details.
-    suspend fun finish(session: Session, save: LoginDetails?): Int? {
+    suspend fun finish(session: Session, save: LoginDetails?): LoginProblem? {
         complete = true
         val failure = connect(session)
         if (failure != null) {
@@ -163,12 +169,17 @@ internal fun SignIn(
                             TextButton(onClick = { reset = false }) { Text(stringResource(R.string.cancel)) }
                         },
                     )
-                    LoginEntry(
-                        accounts, load = vault::read, forget = { id -> updateAccounts { vault.forget(id) } },
+                    // Resolve the selection against the current vault before the first editable frame.
+                    if (waitingForSelection) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    else LoginEntry(
+                        accounts, initialAccount = accounts.firstOrNull { it.id == selectedId },
+                        load = vault::read, forget = { id -> updateAccounts { vault.forget(id) } },
                         authenticated = ::finish,
                         web = { details, save ->
                             val destination = loginUrl(details.workspace)
                             if (destination != null) {
+                                // Back from a web challenge must not submit the saved account again.
+                                selectedId = null
                                 assistant = LoginAutofill(details)
                                 requestedSave = details.takeIf { save }
                                 start = destination
@@ -258,7 +269,7 @@ internal fun SignIn(
                                     Session(obj.getValue("token").jsonPrimitive.content, obj.getValue("team").jsonPrimitive.content, cookie)
                                 }.getOrNull() ?: return@evaluateJavascript
                                 scope.launch {
-                                    if (view === browser && !complete) issue = finish(session, requestedSave)
+                                    if (view === browser && !complete) issue = finish(session, requestedSave)?.message
                                 }
                             }
                         }
@@ -269,7 +280,7 @@ internal fun SignIn(
     }
 }
 
-private class LoginFailure(val message: Int, val webDetails: LoginDetails)
+private data class LoginFailure(val problem: LoginProblem, val webDetails: LoginDetails)
 private class Verification(val details: LoginDetails, val save: Boolean, val challenge: PinChallenge)
 
 private fun loginError(code: String): Int = when (code) {
@@ -283,14 +294,19 @@ private fun loginError(code: String): Int = when (code) {
     "password_reset_required" -> R.string.login_password_reset
     "account_inactive" -> R.string.login_inactive
     "unavailable" -> R.string.login_temporarily_unavailable
+    "login_declined" -> R.string.login_declined
+    "bad_reply" -> R.string.login_bad_reply
+    "no_session" -> R.string.login_no_session
+    "http_error" -> R.string.login_http_error
     else -> R.string.login_unexpected
 }
 
-/** One direct attempt per press. A web fallback is always a separate user choice. */
+/** One direct attempt per user action. A web challenge gets only the workspace and email. */
 @Composable
 internal fun LoginEntry(
     accounts: List<SavedAccount>, load: (String) -> LoginDetails?, forget: (String) -> Unit,
-    authenticated: suspend (Session, LoginDetails?) -> Int?, web: (LoginDetails, Boolean) -> Unit,
+    authenticated: suspend (Session, LoginDetails?) -> LoginProblem?, web: (LoginDetails, Boolean) -> Unit,
+    initialAccount: SavedAccount? = null,
     passwordLogin: suspend (LoginDetails) -> Session = { SlackPasswordLogin().signIn(it) },
     verifyPin: suspend (LoginDetails, PinChallenge, String) -> Session = { details, challenge, pin ->
         SlackPasswordLogin().verify(details, challenge, pin)
@@ -318,12 +334,19 @@ internal fun LoginEntry(
             } catch (challenge: PinChallenge) {
                 verification = Verification(details, save, challenge)
             } catch (e: SlackError) {
-                if (e.code == "invalid_pin" && verification != null) {
+                if (e.code == "web_challenge" || (e.code == "web_signin_required" && initialAccount != null)) {
+                    verification = null
+                    web(LoginDetails(details.workspace, details.email), false)
+                } else if (e.code == "invalid_pin" && verification != null) {
                     pinError = true
                 } else {
+                    val stage = if (verification == null) LoginStage.PASSWORD else LoginStage.VERIFICATION
+                    val diagnostic = (e as? LoginError)?.diagnostic ?: LoginDiagnostic(stage, e.code)
                     verification = null
-                    if (e.code == "invalid_auth") resetPassword++
-                    failure = LoginFailure(loginError(e.code), LoginDetails(details.workspace, details.email))
+                    if (e.code == "invalid_auth" || e.code == "login_declined") resetPassword++
+                    failure = LoginFailure(
+                        LoginProblem(loginError(e.code), diagnostic), LoginDetails(details.workspace, details.email),
+                    )
                 }
             } finally {
                 pending = false
@@ -331,8 +354,9 @@ internal fun LoginEntry(
         }
     }
 
-    if (pending && verification == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+    if (pending && verification == null && initialAccount == null) LinearProgressIndicator(Modifier.fillMaxWidth())
     LoginForm(accounts, load = load, forget = forget, submitting = pending, resetPassword = resetPassword,
+        initialAccount = initialAccount,
         submit = { details, save ->
             if (pending || failure != null || verification != null) return@LoginForm
             if (details.password.isEmpty()) web(details, save)
@@ -352,25 +376,26 @@ internal fun LoginEntry(
             },
         )
     }
-    failure?.let { problem ->
+    failure?.let { (problem, webDetails) ->
         AlertDialog(
             onDismissRequest = { failure = null },
             title = { Text(stringResource(R.string.login_direct_failed)) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(stringResource(problem.message))
-                    Text(stringResource(R.string.login_no_resend))
+                    LoginDiagnosticView(problem.diagnostic)
+                    Text(stringResource(R.string.login_no_resend), style = MaterialTheme.typography.bodySmall)
                 }
             },
             confirmButton = {
                 TextButton(
-                    onClick = { failure = null; web(problem.webDetails, false) },
+                    onClick = { failure = null; web(webDetails, false) },
                     modifier = Modifier.testTag("login-fallback-web"),
                 ) { Text(stringResource(R.string.chat_continue_to_slack)) }
             },
             dismissButton = {
                 TextButton(onClick = { failure = null }, modifier = Modifier.testTag("login-fallback-cancel")) {
-                    Text(stringResource(R.string.cancel))
+                    Text(stringResource(R.string.login_edit))
                 }
             },
         )

@@ -22,6 +22,17 @@ class TransportTest {
 
     @After fun finish() { server.shutdown() }
 
+    @Test fun failedSessionCheckPreservesTheHttpStatusAndOnlyTheSafeReason() {
+        for ((status, reason) in listOf(401 to "invalid_auth", 403 to "request_rejected", 429 to "ratelimited")) {
+            server.enqueue(MockResponse().setResponseCode(status).setBody("private server message"))
+            val failure = assertThrows(LoginError::class.java) {
+                runBlocking { rpc.call("auth.test", emptyMap()) }
+            }
+            assertEquals("auth.test · HTTP $status · $reason", failure.diagnostic.summary)
+            if (status == 429) assertEquals(60, failure.retrySeconds)
+        }
+    }
+
     @Test fun androidPushUsesTheWorkspaceSessionAndOnlyThisInstallation() = runBlocking {
         val push = SlackPushApi(rpc)
         val address = "fixture:token+for/testing="

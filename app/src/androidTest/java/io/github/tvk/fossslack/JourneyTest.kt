@@ -301,6 +301,8 @@ class JourneyTest {
                 ui.onNodeWithTag("more").performClick()
                 ui.onNodeWithTag("account").performClick()
                 ui.onNodeWithTag("alerts").performScrollTo().assertIsOff()
+                ui.onNodeWithTag("logout").assertDoesNotExist()
+                ui.onNodeWithTag("settings-profile").performScrollTo().performClick()
                 ui.onNodeWithTag("logout").performScrollTo().performClick()
                 ui.onNodeWithTag("confirm-logout").performClick()
                 ui.onNodeWithTag("login").assertIsDisplayed()

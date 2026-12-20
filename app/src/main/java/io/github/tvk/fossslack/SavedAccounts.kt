@@ -12,7 +12,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-private fun workspaceHost(workspace: String): String? =
+internal fun workspaceHost(workspace: String): String? =
     loginUrl(workspace)?.substringAfter("https://")?.substringBefore('/')
 
 private fun accountId(workspace: String, email: String): String {
@@ -27,7 +27,8 @@ internal class LoginDetails(val workspace: String, val email: String, val passwo
     override fun toString() = "LoginDetails(<redacted>)"
 }
 
-internal class SavedAccount(
+/** Sign-in picker entry. Passwords are read separately only on explicit submission. */
+class SavedAccount(
     val id: String, val workspace: String, val email: String, val hasPassword: Boolean = true,
 )
 

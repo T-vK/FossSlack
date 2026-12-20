@@ -17,9 +17,13 @@ FossSlack uses one active account at a time, a native inbox, conversations and t
 
 ## Signing in and switching accounts
 
-The optional native form keeps typed fields in memory. Selecting an account loads its workspace and email. Read the encrypted password only on explicit submission with the identity unchanged. `SavedAccounts` seals each password separately from its encrypted index and uses a different Keystore key from `SessionStore`. Never include page data or passwords in diagnostics. A lost key requires explicit deletion of inaccessible entries.
+The optional native form keeps typed fields in memory. On the form, selecting an account fills its workspace and email. On the profile sheet, tapping a saved row explicitly starts sign-in. Only an opaque ID goes to the sign-in screen. It resolves that selection against the current vault, starts a single attempt and clears the selection on web handoff so Back cannot trigger a second submission. Read a password only on submission with the identity unchanged. Removing a saved entry requires confirmation and leaves the active session alone. `SavedAccounts` seals each password separately from its encrypted index and uses a different Keystore key from `SessionStore`. Never include page data or passwords in diagnostics. A lost key requires explicit deletion of inaccessible entries.
 
 `SlackPasswordLogin` uses fixed HTTPS endpoints for workspace lookup and password sign-in. Each request is one-shot and excludes cookies and redirects. A `missing_pin` challenge keeps the in-progress login in memory. An explicit Verify action sends the password and code to the original team. The code is kept out of saved state and the vault. Unknown responses do not establish an SSO requirement. The web option and the interactive fallback pass only workspace and email. A failed password is never automatically resubmitted. The app validates the new session with `auth.test` before replacing the old session and saving any opted-in details. The device tests use offline HTML, a synthetic workspace, and isolated Keystore aliases. The mock HTTP test covers a rejected code followed by a successful correction, account validation and push registration.
+
+A structured Slack rejection with `ok: false` can carry a verification prompt even on an HTTP 4xx response. Rate limits, redirects and server errors take precedence. Only successful HTTP responses with `ok: true` can advance the lookup or supply a session. The Android sign-in test exercises a rejected saved password, editing the password, successive email and authenticator prompts over HTTP 403 and 401, and a successful session check using a local interceptor.
+
+For a failed direct login, ask for the copied diagnostic line alone. `LoginDiagnostic` limits it to a fixed step, an optional HTTP status and a short machine code. A value that resembles a form entry or fails the code filter becomes `unrecognized_error`. Keep response bodies, headers, workspace names and account details out of diagnostics and logs.
 
 ## Archive and alerts
 
@@ -29,7 +33,7 @@ The read-only `users.prefs.get` request runs alongside inbox loading. Use explic
 
 ## Locales and workspace suggestions
 
-The welcome screen and account settings share a language picker. Android 13 and later store the choice through `LocaleManager`. Older versions use the localized activity and service contexts. Resolve app labels, errors and generated message previews from string resources at display time. Keep user text, Slack web content and workspace suggestions in their original language.
+The welcome screen and Settings share a language picker. Android 13 and later store the choice through `LocaleManager`. Older versions use the localized activity and service contexts. Resolve app labels, errors and generated message previews from string resources at display time. Keep user text, Slack web content and workspace suggestions in their original language.
 
 Opening the status editor requests `team.prefs.get`. When the preference is absent or that method is unsupported, the client checks `client.userBoot` under `team.prefs`. These web endpoints can change. Each `custom_status_presets` row contains an emoji, text, alternate text and expiration. Ignore invalid rows and unrecognized durations. An explicit opt-out from custom presets or an empty list selects the local defaults. Compute an all-day expiration from the next local midnight after the scheduled start, including on daylight saving transitions.
 

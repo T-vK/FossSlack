@@ -9,8 +9,8 @@ A small, unofficial Android client for Slack with one active workspace at a time
 <p>
 <img src="metadata/en-US/images/phoneScreenshots/1.png" width="23%" alt="Home with Archive, status and availability badges, recent conversations and unread counts">
 <img src="metadata/en-US/images/phoneScreenshots/2.png" width="23%" alt="Favorites with drag handles in a custom order">
-<img src="metadata/en-US/images/phoneScreenshots/3.png" width="23%" alt="Profile menu with status and availability controls">
-<img src="metadata/en-US/images/phoneScreenshots/4.png" width="23%" alt="Theme, real-time alerts and battery settings">
+<img src="metadata/en-US/images/phoneScreenshots/3.png" width="23%" alt="Profile menu with status, availability, account switching and sign-out">
+<img src="metadata/en-US/images/phoneScreenshots/4.png" width="23%" alt="Settings with a profile shortcut, theme, language and background alerts">
 </p>
 
 <details>
@@ -34,24 +34,31 @@ FossSlack requires Android 8 or later and a current Android System WebView. Slac
 
 ## Sign in
 
-1. Tap **Sign in with Slack**. For cloud messaging, enter your workspace, email and password on the same screen and use **Sign in with password**. Existing web sessions stay signed in after an upgrade. To change one to a password session, use **⋮ → Switch account** and sign in again.
+1. Tap **Sign in with Slack**. For cloud messaging, enter your workspace, email and password on the same screen and use **Sign in with password**. Existing web sessions stay signed in after an upgrade. To change one to a password session, use **Profile → Switch account** and sign in again.
 2. To remember an account, select the save checkbox before continuing. Saving starts off. You can save the workspace and email without supplying a password.
 3. If Slack asks for a code after your password, enter the code from your email, text message or authenticator app and tap **Verify**. You can paste a six-digit code or use a nine-digit recovery code. A rejected code can be replaced without starting over. FossSlack never saves verification codes.
 4. For passwordless sign-in or single sign-on, choose **Use Slack’s website**. FossSlack can fill the workspace and email. Complete any password, CAPTCHA or verification prompt on Slack’s page. FossSlack declines optional cookies on recognized banners and handles Slack’s browser handoff.
 5. FossSlack checks the session with Slack before opening the inbox. No bot, manually copied token, developer console or separate server is needed.
 
+If Slack rejects a saved password, tap **Edit details** and enter a replacement. Your workspace and email stay on the form. To report a sign-in problem, tap the copy icon beside the failed step and share only that line. It includes the step, HTTP status when available and a short error code. Keep your email, password, verification codes and screenshots private.
+
 ### Switch accounts
 
-Open **⋮ → Switch account**. Pick a saved account or enter another one, then continue. Tap × beside **Saved password** to skip it, or type a replacement. A saved password is used only for the selected workspace and email. Changing either field removes the saved password from that attempt.
+Tap your profile picture on Home or the profile card at the top of **⋮ → Settings**. This opens your status, availability and account controls.
 
-Canceling the form leaves your current account signed in. A successful switch replaces the active session, clears its drafts and pending status, and stops its background alerts and Active mode. Enable alerts for the new account if you want them. Only one account receives messages at a time.
+- **Switch account** lists saved logins by email and workspace. Tap a row to sign in immediately. A password starts direct sign-in. An email-only entry opens Slack’s sign-in page in FossSlack. Complete any verification prompt yourself.
+- **Add account** at the bottom of the list opens a blank form. Use **Saved accounts** on that form if you want to review or replace a password before signing in. Editing the email or workspace clears the saved password from that attempt.
+- Tap the trash icon beside a saved login and confirm **Forget** to remove it from this phone. Your current session stays signed in.
+- **Sign out** is a separate action below the picker. It asks for confirmation and keeps your saved logins.
+
+Canceling or failing a switch leaves your current account signed in. A successful switch to another account replaces the active session, clears its drafts and pending status, and stops its background alerts and Active mode. Enable alerts for the new account if you want them. Only one account receives messages at a time.
 
 FossSlack connects directly to Slack. Workspaces that require an external identity provider, an approved mobile client or device management may restrict sign-in. Only use FossSlack with workspaces where you have permission. Slack’s [API terms](https://slack.com/terms/api) apply to API use. Slack can change its web session format, live connection and unread summary endpoint at any time.
 
 ## Messages and alerts
 
-- **Theme** follows Android by default. Choose **Bright**, **Dark** or **System** under **⋮ → Account and alerts**. This preference stays on the device. Slack’s web sign-in uses a light background.
-- **Language** follows Android by default. Choose **English**, **Deutsch**, **Français** or **Español** on the welcome screen or under **⋮ → Account and alerts → Language**. Slack controls the language of its web sign-in. Messages and workspace suggestions keep their original wording.
+- **Theme** follows Android by default. Choose **Bright**, **Dark** or **System** under **⋮ → Settings**. This preference stays on the device. Slack’s web sign-in uses a light background.
+- **Language** follows Android by default. Choose **English**, **Deutsch**, **Français** or **Español** on the welcome screen or under **⋮ → Settings → Language**. Slack controls the language of its web sign-in. Messages and workspace suggestions keep their original wording.
 - **Home** shows chats and channels together, newest first. Search filters by name. Pull down to check for messages immediately. Slack sometimes omits the latest message or exact unread count. Previews load progressively, and a badge such as **3+** means at least three unread messages.
 - Tap **Unread** for chats with new messages. Tap the pencil to start a direct message.
 - Touch and hold a chat to add it to **Favorites** or remove it. With at least two favorites and an empty search, drag the handle on the left to rearrange them. Screen readers offer **Move up** and **Move down**. Your order stays on this device for this workspace and account. Once you set an order, new favorites go to the bottom. Home and Unread still show the latest messages first.
@@ -86,7 +93,7 @@ Active mode requires notifications and can significantly increase battery use. I
 
 ## Notifications
 
-Open **⋮ → Account and alerts** and turn on **Background alerts**. Allow notifications when Android asks. Tap an alert to open its conversation. To turn off alerts, use the same setting or the ongoing notification’s **Stop** action.
+Open **⋮ → Settings** and turn on **Background alerts**. Allow notifications when Android asks. Tap an alert to open its conversation. To turn off alerts, use the same setting or the ongoing notification’s **Stop** action.
 
 - **Background alerts** checks for unread DMs and mentions roughly every 15 seconds. The open app also uses live events and refreshes the current conversation about every 5 seconds.
 - **Cloud messaging (FCM)** is optional. Sign in directly with your Slack password, then enable **Background alerts → Cloud messaging (FCM)** on a phone with Google Play services or microG with device registration and cloud messaging enabled. Choose **Auto** availability for the lowest background activity. Wait for **Test notification received**. Frequent checks stop only after a real Slack push passes verification. A web session returned `not_allowed_token_type` in testing. **Real-time alerts** and regular checks work with either sign-in route.

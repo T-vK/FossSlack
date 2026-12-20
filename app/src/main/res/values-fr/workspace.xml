@@ -3,12 +3,15 @@
     <string name="ws_archive">Archives</string>
     <string name="ws_empty_archive">Les archives sont vides</string>
     <!-- Workspace and profile -->
-    <string name="ws_profile">Profil et disponibilité</string>
+    <string name="ws_profile">Statut, disponibilité et comptes</string>
     <string name="ws_search">Rechercher</string>
     <string name="ws_more">Plus d’options</string>
     <string name="ws_new_message">Nouveau message</string>
     <string name="ws_refresh">Actualiser</string>
-    <string name="ws_account">Compte et notifications</string>
+    <string name="ws_account">Paramètres</string>
+    <string name="ws_add_account">Ajouter un compte</string>
+    <string name="ws_sign_in_saved">Se connecter avec le mot de passe enregistré</string>
+    <string name="ws_forget_failed">Impossible de supprimer les identifiants enregistrés. Réessayez.</string>
     <string name="ws_edit_status">Modifier le statut</string>
     <string name="ws_status_scheduled">Statut programmé</string>
     <string name="ws_set_status">Définir un statut</string>
@@ -65,7 +68,7 @@
     </plurals>
     <string name="ws_yesterday">Hier</string>
 
-    <!-- Account and alerts -->
+    <!-- Settings -->
     <string name="ws_theme">Thème</string>
     <string name="ws_bright">Clair</string>
     <string name="ws_dark">Sombre</string>

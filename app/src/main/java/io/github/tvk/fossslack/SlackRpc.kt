@@ -51,12 +51,14 @@ internal class SlackRpc(
             .header("Authorization", "Bearer ${session.token}")
             .header("User-Agent", SLACK_USER_AGENT)
             .post(form).build()
+        var status: Int? = null
         try {
             val call = client.newCall(request)
             // Optional preferences overlap the directory fetch. Bound the wait
             // if only this endpoint is unresponsive.
             if (method == "users.prefs.get") call.timeout().timeout(4, TimeUnit.SECONDS)
             call.execute().use { response ->
+                status = response.code
                 when (response.code) {
                     429 -> throw SlackError("ratelimited", response.header("Retry-After")?.toIntOrNull() ?: 60)
                     401 -> throw SlackError("invalid_auth")
@@ -73,6 +75,10 @@ internal class SlackRpc(
                 }
                 result
             }
+        } catch (e: SlackError) {
+            if (method != "auth.test") throw e
+            val reason = if (e.code.startsWith("http_")) "request_rejected" else e.code
+            throw LoginError(e.code, LoginDiagnostic(LoginStage.SESSION, reason, status), e.retrySeconds)
         } catch (_: IOException) {
             throw SlackError("offline")
         } catch (_: SerializationException) {

@@ -4,9 +4,9 @@
 
 ## Try it on your phone
 
-1. Enter your workspace, email and password in FossSlack. Tap **Sign in with password**. If Slack asks for a verification code, enter it in FossSlack and tap **Verify**. If you have an older web session, use **⋮ → Switch account** to sign in again. Slack rejected the web session with `not_allowed_token_type` during live testing. For passwordless login, SSO or a challenge that requires Slack’s website, use the web flow and the existing alert modes.
+1. Enter your workspace, email and password in FossSlack. Tap **Sign in with password**. If Slack asks for a verification code, enter it in FossSlack and tap **Verify**. If you have an older web session, use **Profile → Switch account** to sign in again. Slack rejected the web session with `not_allowed_token_type` during live testing. For passwordless login, SSO or a challenge that requires Slack’s website, use the web flow and the existing alert modes.
 2. Use **Auto** availability for the lowest background activity. If you use microG, enable device registration and cloud messaging.
-3. In **⋮ → Account and alerts**, enable **Background alerts**, grant Android notification permission and switch on **Cloud messaging (FCM)**. Wait for **Test notification received**. Your current checks continue until verification succeeds. Turn cloud messaging off to return to regular checks or select Real-time alerts.
+3. In **⋮ → Settings**, enable **Background alerts**, grant Android notification permission and switch on **Cloud messaging (FCM)**. Wait for **Test notification received**. Your current checks continue until verification succeeds. Turn cloud messaging off to return to regular checks or select Real-time alerts.
 4. Put the phone to sleep and ask a consenting tester to send you a DM. Slack’s mobile notification schedule and activity on other devices can suppress ordinary messages even when the test works.
 
 ## What happens when the app is closed?

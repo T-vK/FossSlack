@@ -19,6 +19,19 @@ class NativeSessionTest {
     private val native = Session.native("xoxs-synthetic.token_1", "T1")
     private val web = Session("xoxc-localfixture", "T1", "d=fixture")
 
+    @Test fun reselectingTheSameValidAccountKeepsItsSessionWithoutBlockingChanges() = runBlocking {
+        val active = Session.native("xoxp-oldfixture", "T1")
+        val fresh = Session.native("xoxp-newfixture", "T1")
+        val account = Account("Example", "T1", "Member", "U1")
+        assertTrue(active.canKeepFor(active, account) { error("Already validated") })
+        assertTrue(active.canKeepFor(fresh, account) { account.copy(user = "New name") })
+        assertFalse(active.canKeepFor(fresh, account) { account.copy(userId = "U2") })
+        assertFalse(active.canKeepFor(fresh, account) { throw SlackError("invalid_auth") })
+        val web = Session("xoxc-localfixture", "T1", "d=fixture")
+        assertFalse(web.canKeepFor(fresh, account) { error("Allow native sign-in") })
+        assertFalse(active.canKeepFor(Session.native("xoxp-newfixture", "T2"), account) { error("Wrong team") })
+    }
+
     @Test fun tokenShapesCannotBeMixedAndSecretsStayOutOfDiagnostics() {
         assertFalse(web.isNative)
         for (prefix in listOf("xoxs", "xoxp", "xoxabc")) {

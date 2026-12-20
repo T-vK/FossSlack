@@ -142,24 +142,32 @@ class FossSlackApp : Application() {
 
     private fun client(session: Session) = prepareClient(session).also { media = it.second }.first
 
-    internal suspend fun connect(session: Session): Int? {
+    internal suspend fun connect(session: Session): LoginProblem? {
         val (client, pictures) = prepareClient(session)
         // Validate Slack's new session before replacing an account that's still working.
         try {
-            client.account()
+            val candidate = client.account()
+            val active = controller.state.value.account
+            if (active != null && active.teamId == candidate.teamId && active.userId == candidate.userId) {
+                val previous = withContext(Dispatchers.IO) { runCatching { store.load() }.getOrNull() }
+                if (previous != null && previous.canKeepFor(session, candidate) { SlackClient(SlackRpc(previous)).account() }
+                    && controller.state.value.account == active
+                ) return null
+            }
             currentCoroutineContext().ensureActive()
         } catch (e: SlackError) {
-            return when (e.code) {
+            val message = when (e.code) {
                 "offline" -> R.string.error_offline
                 "ratelimited" -> R.string.login_rate_limited
                 "wrong_workspace" -> R.string.login_wrong_workspace
                 else -> R.string.login_auth_failed
             }
+            return LoginProblem(message, (e as? LoginError)?.diagnostic ?: LoginDiagnostic(LoginStage.SESSION, e.code))
         }
         try {
             store.save(session)
         } catch (_: Exception) {
-            return R.string.error_keystore
+            return LoginProblem(R.string.error_keystore, LoginDiagnostic(LoginStage.STORAGE, "save_failed"))
         }
         cloud?.disable()
         pushJobs.recovery(false)
@@ -178,6 +186,7 @@ class MainActivity : ComponentActivity(), Actions {
     private val app get() = application as FossSlackApp
     private val controller get() = app.controller
     private var signingIn by mutableStateOf(false)
+    private var selectedAccountId: String? = null
     private var requestLive = false
     private var requestActive = false
     private var resumedSinceStart = false
@@ -215,10 +224,15 @@ class MainActivity : ComponentActivity(), Actions {
                 onDispose {}
             }
             if (signingIn) {
-                SignIn(onCancel = { signingIn = false }, connect = app::connect, onSuccess = { saveError ->
-                    if (saveError) controller.error(UiError(R.string.login_save_failed))
-                    signingIn = false
-                })
+                SignIn(
+                    initialAccountId = selectedAccountId,
+                    onCancel = ::closeLogin,
+                    connect = app::connect,
+                    onSuccess = { saveError ->
+                        if (saveError) controller.error(UiError(R.string.login_save_failed))
+                        closeLogin()
+                    },
+                )
             } else {
                 ProvideMedia(app.media) { FossSlackScreen(state, this, appearance) }
             }
@@ -348,7 +362,25 @@ class MainActivity : ComponentActivity(), Actions {
     override fun loadStatusPresets() = controller.loadStatusPresets()
     override fun saveStatus(status: ProfileStatus, startsAt: Long) = controller.saveStatus(status, startsAt)
     override fun cancelScheduledStatus() = controller.cancelScheduledStatus()
-    override fun login() { signingIn = true }
+    private fun closeLogin() {
+        signingIn = false
+        selectedAccountId = null
+    }
+
+    override suspend fun savedAccounts() = withContext(Dispatchers.IO) { SavedAccounts(app).list() }
+
+    override suspend fun forgetAccount(id: String) = withContext(Dispatchers.IO) { SavedAccounts(app).forget(id) }
+
+    override fun switchAccount(id: String) {
+        selectedAccountId = id
+        signingIn = true
+    }
+
+    override fun login() {
+        selectedAccountId = null
+        signingIn = true
+    }
+
     override fun logout() = controller.logout()
     override fun open(room: Room) = controller.open(room)
     override fun openThread(message: Message) = controller.openThread(message)

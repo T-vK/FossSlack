@@ -31,12 +31,15 @@ import kotlinx.coroutines.withContext
 internal fun LoginForm(
     accounts: List<SavedAccount>, submit: (LoginDetails, Boolean) -> Unit, load: (String) -> LoginDetails?,
     forget: (String) -> Unit, modifier: Modifier = Modifier, submitting: Boolean = false, resetPassword: Int = 0,
+    initialAccount: SavedAccount? = null,
 ) {
     // Keep typed credentials out of Android saved state. Selecting a row fills only its public fields.
-    var workspace by remember { mutableStateOf("") }
-    var email by remember { mutableStateOf("") }
+    var workspace by remember { mutableStateOf(initialAccount?.workspace.orEmpty()) }
+    var email by remember { mutableStateOf(initialAccount?.email.orEmpty()) }
     var password by remember(resetPassword) { mutableStateOf("") }
-    var selectedId by remember(resetPassword) { mutableStateOf<String?>(null) }
+    var selectedId by remember(resetPassword) {
+        mutableStateOf(if (resetPassword == 0) initialAccount?.id else null)
+    }
     var save by remember(resetPassword) { mutableStateOf(false) }
     var reading by remember { mutableStateOf(false) }
     val busy = reading || submitting
@@ -87,6 +90,24 @@ internal fun LoginForm(
                 failed = true
             } else submit(details, false)
         }
+    }
+
+    // A profile row is an explicit sign-in action. Use the same identity and vault checks
+    // as the form button. Never repeat the request after a recompose or a rejected attempt.
+    var opening by remember { mutableStateOf(initialAccount != null) }
+    LaunchedEffect(Unit) {
+        if (opening && selected != null) proceed()
+        opening = false
+    }
+    if (initialAccount != null && (opening || reading || submitting)) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                CircularProgressIndicator()
+                Text(stringResource(R.string.login_signing_in))
+                Text(workspace, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+        return
     }
 
     val colors = MaterialTheme.colorScheme

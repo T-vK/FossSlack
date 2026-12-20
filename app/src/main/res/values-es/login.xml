@@ -44,4 +44,16 @@
     <string name="login_inactive">Esta cuenta o este espacio de trabajo está inactivo. Contacta con un administrador del espacio de trabajo.</string>
     <string name="login_auth_failed">Slack no ha podido confirmar la nueva sesión. Vuelve a iniciar sesión.</string>
     <string name="login_unknown_workspace">Slack no ha encontrado este espacio de trabajo. Comprueba la URL.</string>
+    <string name="login_step_workspace">Búsqueda del espacio de trabajo</string>
+    <string name="login_step_password">Inicio de sesión con contraseña</string>
+    <string name="login_step_verification">Verificación del código</string>
+    <string name="login_step_session">Verificación de la sesión</string>
+    <string name="login_step_storage">Guardado de la sesión</string>
+    <string name="login_copy_diagnostic">Copiar los datos del diagnóstico</string>
+    <string name="login_diagnostic_copied">Copiado</string>
+    <string name="login_declined">Slack ha rechazado el inicio de sesión. Comprueba el espacio de trabajo, el correo y la contraseña.</string>
+    <string name="login_bad_reply">FossSlack no ha podido leer la respuesta de Slack. Comprueba tu conexión y vuelve a intentarlo.</string>
+    <string name="login_no_session">Slack no ha devuelto una sesión válida. Prueba a iniciar sesión en el sitio web de Slack.</string>
+    <string name="login_http_error">Slack ha rechazado la solicitud. Comprueba tu conexión o vuelve a intentarlo más tarde.</string>
+    <string name="login_edit">Editar datos</string>
 </resources>

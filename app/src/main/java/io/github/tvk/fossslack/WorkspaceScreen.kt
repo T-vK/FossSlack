@@ -17,6 +17,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -39,6 +40,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.text.Collator
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun Workspace(
@@ -127,12 +130,6 @@ internal fun Workspace(
                         modifier = Modifier.testTag("refresh"),
                     )
                     HorizontalDivider()
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.login_switch_account)) },
-                        leadingIcon = { Icon(Icons.Rounded.SwitchAccount, null) },
-                        onClick = { chooseOption(actions::login) },
-                        modifier = Modifier.testTag("switch-account"),
-                    )
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.ws_account)) },
                         leadingIcon = { Icon(Icons.Rounded.Settings, null) },
@@ -270,6 +267,7 @@ private fun ProfileMenu(
     account: Account, state: Screen, actions: Actions, dismiss: () -> Unit, editStatus: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    var confirm by remember { mutableStateOf(false) }
     ModalBottomSheet(
         onDismissRequest = dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = colors.surface,
@@ -324,9 +322,186 @@ private fun ProfileMenu(
                     actions.setPresence(it)
                 }
             }
-            Spacer(Modifier.height(16.dp))
+            HorizontalDivider(Modifier.padding(horizontal = 12.dp))
+            ProfileAccountPicker(actions, dismiss)
+            Row(
+                Modifier.fillMaxWidth().testTag("logout").clickable(role = Role.Button) { confirm = true }
+                    .heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.AutoMirrored.Rounded.Logout, null, tint = colors.error)
+                Text(stringResource(R.string.ws_sign_out), color = colors.error, style = MaterialTheme.typography.titleMedium)
+            }
+            Spacer(Modifier.height(8.dp))
         }
     }
+    if (confirm) AlertDialog(
+        onDismissRequest = { confirm = false },
+        title = { Text(stringResource(R.string.ws_sign_out_question, account.team)) },
+        text = { Text(stringResource(R.string.ws_sign_out_effect)) },
+        confirmButton = {
+            TextButton(onClick = { confirm = false; actions.logout() }, modifier = Modifier.testTag("confirm-logout")) {
+                Text(stringResource(R.string.ws_sign_out), color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text(stringResource(R.string.ws_cancel)) } },
+    )
+}
+
+@Composable
+private fun ProfileAccountPicker(actions: Actions, dismiss: () -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    var accounts by remember { mutableStateOf<List<SavedAccount>?>(null) }
+    var removing by remember { mutableStateOf<SavedAccount?>(null) }
+    var unavailable by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+
+    // Request just the saved identities while the picker is in use, never their passwords.
+    LaunchedEffect(expanded) {
+        if (expanded) {
+            try {
+                accounts = actions.savedAccounts()
+            } catch (_: Exception) {
+                ensureActive()
+                unavailable = true
+            }
+        } else {
+            accounts = null
+            unavailable = false
+        }
+    }
+    fun choose(id: String?) {
+        expanded = false
+        dismiss()
+        if (id == null) actions.login() else actions.switchAccount(id)
+    }
+    Box {
+        Row(
+            Modifier.fillMaxWidth().testTag("switch-account").clickable(role = Role.Button) {
+                actions.userInteraction()
+                expanded = true
+            }.heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Rounded.SwitchAccount, null, tint = colors.primary)
+            Text(
+                stringResource(R.string.login_switch_account), Modifier.weight(1f),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Icon(if (expanded) Icons.Rounded.ArrowDropUp else Icons.Rounded.ArrowDropDown, null, tint = colors.primary)
+        }
+        DropdownMenu(
+            expanded = expanded, onDismissRequest = { expanded = false },
+            modifier = Modifier.widthIn(min = 288.dp, max = 344.dp).heightIn(max = 360.dp),
+            containerColor = colors.surface, shape = RoundedCornerShape(16.dp),
+        ) {
+            when {
+                unavailable -> Text(
+                    stringResource(R.string.login_accounts_unavailable), Modifier.padding(16.dp),
+                    color = colors.error, style = MaterialTheme.typography.bodyMedium,
+                )
+                accounts == null -> Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                }
+                else -> accounts.orEmpty().forEach { account ->
+                    ProfileAccountRow(
+                        account, signIn = { choose(account.id) },
+                        forget = { expanded = false; removing = account },
+                    )
+                }
+            }
+            if (!accounts.isNullOrEmpty()) HorizontalDivider()
+            DropdownMenuItem(
+                modifier = Modifier.testTag("profile-add-account"),
+                leadingIcon = { Icon(Icons.Rounded.PersonAdd, null, tint = colors.primary) },
+                text = { Text(stringResource(R.string.ws_add_account), color = colors.primary) },
+                onClick = { choose(null) },
+            )
+        }
+    }
+    removing?.let { account ->
+        ConfirmForgetAccount(account, actions) {
+            removing = null
+            expanded = true
+        }
+    }
+}
+
+@Composable
+private fun ProfileAccountRow(account: SavedAccount, signIn: () -> Unit, forget: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    // Independent touch targets keep Forget separate from direct password sign-in.
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(
+            Modifier.weight(1f).testTag("profile-account-${account.id}")
+                .clickable(role = Role.Button, onClick = signIn)
+                .heightIn(min = 56.dp).padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+        ) {
+            Text(account.email, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(
+                account.workspace, style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                stringResource(if (account.hasPassword) R.string.ws_sign_in_saved else R.string.chat_continue_to_slack),
+                Modifier.padding(top = 4.dp),
+                color = colors.primary, style = MaterialTheme.typography.labelMedium,
+            )
+        }
+        IconButton(
+            modifier = Modifier.padding(end = 8.dp).testTag("profile-forget-${account.id}"),
+            onClick = forget,
+        ) {
+            Icon(
+                Icons.Rounded.DeleteOutline,
+                stringResource(R.string.login_forget_description, account.email, account.workspace),
+                tint = colors.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ConfirmForgetAccount(account: SavedAccount, actions: Actions, finish: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var deleting by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = { if (!deleting) finish() },
+        title = { Text(stringResource(R.string.login_forget_title)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(stringResource(R.string.login_forget_explain, account.email, account.workspace))
+                if (failed) Text(stringResource(R.string.ws_forget_failed), color = MaterialTheme.colorScheme.error)
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !deleting,
+                modifier = Modifier.testTag("profile-confirm-forget"),
+                onClick = {
+                    deleting = true
+                    failed = false
+                    scope.launch {
+                        try {
+                            actions.forgetAccount(account.id)
+                        } catch (_: Exception) {
+                            ensureActive()
+                            deleting = false
+                            failed = true
+                            return@launch
+                        }
+                        finish()
+                    }
+                },
+            ) {
+                Text(stringResource(R.string.login_forget), color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = finish, enabled = !deleting) { Text(stringResource(R.string.ws_cancel)) }
+        },
+    )
 }
 
 @Composable
@@ -445,20 +620,37 @@ internal fun Setting(
 
 @Composable
 internal fun Preferences(
-    account: Account, state: Screen, actions: Actions, appearance: ThemePreference, back: () -> Unit,
+    account: Account, state: Screen, actions: Actions, appearance: ThemePreference,
+    editStatus: () -> Unit, back: () -> Unit,
 ) {
-    var confirm by remember { mutableStateOf(false) }
+    var profile by rememberSaveable { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
     Column {
         Bar(stringResource(R.string.ws_account), back)
         Column(
             Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Avatar(account.user, Modifier.size(56.dp), state.inbox?.avatarUrl)
-                Column(Modifier.padding(start = 16.dp)) {
-                    Text(account.user, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Text(account.team, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Surface(
+                onClick = { actions.userInteraction(); profile = true },
+                modifier = Modifier.fillMaxWidth().testTag("settings-profile"),
+                shape = RoundedCornerShape(20.dp), color = colors.primary.copy(alpha = 0.08f),
+                contentColor = colors.onSurface,
+            ) {
+                Row(
+                    Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Avatar(account.user, Modifier.size(52.dp), state.inbox?.avatarUrl)
+                    Column(Modifier.weight(1f)) {
+                        Text(account.user, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text(account.team, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            stringResource(R.string.ws_profile), Modifier.padding(top = 4.dp),
+                            color = colors.primary, style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                    Icon(Icons.Rounded.ChevronRight, null, tint = colors.primary)
                 }
             }
             ThemePicker(appearance)
@@ -474,21 +666,9 @@ internal fun Preferences(
                     RealTimeSettings(state, actions)
                 }
             }
-            TextButton(
-                onClick = { confirm = true }, modifier = Modifier.testTag("logout"),
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-            ) { Text(stringResource(R.string.ws_sign_out)) }
         }
     }
-    if (confirm) AlertDialog(
-        onDismissRequest = { confirm = false },
-        title = { Text(stringResource(R.string.ws_sign_out_question, account.team)) },
-        text = { Text(stringResource(R.string.ws_sign_out_effect)) },
-        confirmButton = {
-            TextButton(onClick = { confirm = false; actions.logout() }, modifier = Modifier.testTag("confirm-logout")) {
-                Text(stringResource(R.string.ws_sign_out), color = MaterialTheme.colorScheme.error)
-            }
-        },
-        dismissButton = { TextButton(onClick = { confirm = false }) { Text(stringResource(R.string.ws_cancel)) } },
-    )
+    if (profile) {
+        ProfileMenu(account, state, actions, dismiss = { profile = false }, editStatus = editStatus)
+    }
 }

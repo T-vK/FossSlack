@@ -94,7 +94,7 @@ internal interface Slack {
     suspend fun refreshPresence(): PresenceStatus
 }
 
-class SlackError(val code: String, val retrySeconds: Int? = null) : Exception(code)
+open class SlackError(val code: String, val retrySeconds: Int? = null) : Exception(code)
 
 enum class PushState {
     OFF, TESTING, VERIFIED, UNAVAILABLE, REGISTRATION_FAILED, SLACK_REJECTED, SESSION_UNSUPPORTED, TIMEOUT, FAILED;
@@ -160,6 +160,9 @@ interface Actions {
     fun saveStatus(status: ProfileStatus, startsAt: Long) {}
     fun cancelScheduledStatus() {}
     fun login()
+    suspend fun savedAccounts(): List<SavedAccount> = emptyList()
+    suspend fun forgetAccount(id: String) {}
+    fun switchAccount(id: String) { login() }
     fun logout()
     fun open(room: Room)
     fun openThread(message: Message)
